@@ -183,7 +183,7 @@ begin
   begin
     DetailsPage.Caption := 'Setup didn''t finish';
     DetailsPage.Description := 'Fix the problem below, then run setup again.';
-    DetailsPage.MsgLabel.Caption := '';
+    DetailsPage.SubCaptionLabel.Caption := '';
     if LoadStringFromFile(LogFile, Output) then
       DetailsPage.RichEditViewer.Lines.Text := String(Output)
     else
