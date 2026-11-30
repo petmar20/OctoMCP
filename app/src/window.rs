@@ -12,10 +12,35 @@ use crate::install;
 use crate::services::{self, Services, State};
 use crate::updates::{self, UpdateState};
 
-const GOOD: Color32 = Color32::from_rgb(22, 163, 74);
-const BAD: Color32 = Color32::from_rgb(220, 38, 38);
-const RUNNING: Color32 = Color32::from_rgb(37, 99, 235);
-const MUTED: Color32 = Color32::from_rgb(107, 114, 128);
+/// Status colors for the current theme. The window follows Windows' light or dark mode, like its title bar.
+struct Palette {
+    good: Color32,
+    bad: Color32,
+    running: Color32,
+    text: Color32,
+    muted: Color32,
+}
+
+fn palette(ui: &egui::Ui) -> Palette {
+    let visuals = ui.visuals();
+    if visuals.dark_mode {
+        Palette {
+            good: Color32::from_rgb(74, 222, 128),
+            bad: Color32::from_rgb(248, 113, 113),
+            running: Color32::from_rgb(96, 165, 250),
+            text: visuals.text_color(),
+            muted: visuals.weak_text_color(),
+        }
+    } else {
+        Palette {
+            good: Color32::from_rgb(22, 163, 74),
+            bad: Color32::from_rgb(220, 38, 38),
+            running: Color32::from_rgb(37, 99, 235),
+            text: visuals.text_color(),
+            muted: visuals.weak_text_color(),
+        }
+    }
+}
 
 pub fn run() -> eframe::Result {
     if crate::instance::ask_existing_to_show("window") {
@@ -121,7 +146,7 @@ impl Window {
                     None => {
                         dot(ui, true);
                         ui.label(name);
-                        ui.label(RichText::new("Checking...").color(MUTED));
+                        ui.label(RichText::new("Checking...").color(palette(ui).muted));
                     }
                 }
                 ui.label("");
@@ -202,10 +227,11 @@ impl Window {
     fn activity_section(&mut self, ui: &mut egui::Ui) {
         section_heading(ui, "Agent activity");
         if self.activity.is_empty() {
-            ui.label(RichText::new("Nothing yet. What the agent does on this computer shows up here.").color(MUTED));
+            ui.label(RichText::new("Nothing yet. What the agent does on this computer shows up here.").color(palette(ui).muted));
             return;
         }
 
+        let colors = palette(ui);
         TableBuilder::new(ui)
             .striped(true)
             .column(Column::exact(70.0))
@@ -223,9 +249,9 @@ impl Window {
             .body(|mut body| {
                 for row in self.activity.rows() {
                     let (result, color) = match &row.outcome {
-                        Outcome::Running => ("Running...".to_string(), RUNNING),
-                        Outcome::Done(duration) => (format!("Done in {}", format_duration(*duration)), ui_text_color()),
-                        Outcome::Failed(message) => (format!("Failed: {message}"), BAD),
+                        Outcome::Running => ("Running...".to_string(), colors.running),
+                        Outcome::Done(duration) => (format!("Done in {}", format_duration(*duration)), colors.text),
+                        Outcome::Failed(message) => (format!("Failed: {message}"), colors.bad),
                     };
                     body.row(22.0, |mut table_row| {
                         table_row.col(|ui| {
@@ -252,14 +278,14 @@ impl eframe::App for Window {
         ui.ctx().request_repaint_after(Duration::from_secs(1));
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(Color32::WHITE).inner_margin(24.0))
+            .frame(egui::Frame::central_panel(&ui.ctx().global_style()).inner_margin(24.0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.add(egui::Image::new(&self.logo).fit_to_exact_size(egui::vec2(52.0, 52.0)));
                     ui.add_space(8.0);
                     ui.vertical(|ui| {
                         ui.label(RichText::new("OctoMCP").heading());
-                        ui.label(RichText::new("Lets an AI agent see and use this computer.").color(MUTED));
+                        ui.label(RichText::new("Lets an AI agent see and use this computer.").color(palette(ui).muted));
                     });
                 });
                 self.status_section(ui);
@@ -270,7 +296,6 @@ impl eframe::App for Window {
 }
 
 fn set_style(ctx: &egui::Context) {
-    ctx.set_theme(egui::Theme::Light);
     ctx.all_styles_mut(|style| {
         style.text_styles.insert(TextStyle::Heading, egui::FontId::proportional(24.0));
         style.text_styles.insert(TextStyle::Body, egui::FontId::proportional(14.0));
@@ -288,11 +313,8 @@ fn section_heading(ui: &mut egui::Ui, title: &str) {
 }
 
 fn dot(ui: &mut egui::Ui, good: bool) {
-    ui.label(RichText::new("●").color(if good { GOOD } else { BAD }));
-}
-
-fn ui_text_color() -> Color32 {
-    Color32::from_rgb(31, 41, 55)
+    let colors = palette(ui);
+    ui.label(RichText::new("●").color(if good { colors.good } else { colors.bad }));
 }
 
 fn format_duration(duration: chrono::Duration) -> String {

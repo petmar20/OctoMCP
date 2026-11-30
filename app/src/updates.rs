@@ -1,7 +1,6 @@
 //! Checking GitHub for a newer OctoMCP release, and starting an update.
 
 const LATEST_RELEASE: &str = "https://api.github.com/repos/petmar20/OctoMCP/releases/latest";
-const RELEASES_PAGE: &str = "https://github.com/petmar20/OctoMCP/releases";
 
 #[derive(Clone, PartialEq)]
 pub enum UpdateState {
@@ -68,7 +67,7 @@ pub fn start_update(version: &str) {
 #[cfg(not(windows))]
 pub fn start_update(_version: &str) {
     let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    let _ = std::process::Command::new(opener).arg(RELEASES_PAGE).spawn();
+    let _ = std::process::Command::new(opener).arg("https://github.com/petmar20/OctoMCP/releases").spawn();
 }
 
 #[cfg(test)]
