@@ -8,7 +8,7 @@
     The agent's machine connects over SSH with the key you pass in and starts OctoMCP there.
 
 .PARAMETER AuthorizedKey
-    The agent machine's SSH public key: the key text, or a path to a .pub file.
+    The agent machine's SSH public key: the key text, or a path to a .pub file. Asked for if left out.
 
 .PARAMETER User
     The Windows account the agent signs in as. Defaults to the current user.
@@ -31,7 +31,6 @@ $ErrorActionPreference = 'Stop'
 $ConfigDir = Join-Path $env:ProgramData 'OctoMCP'
 $ConfigPath = Join-Path $ConfigDir 'config.json'
 $KeyComment = 'octomcp'
-$UpdateShortcutName = 'Update OctoMCP.lnk'
 $Version = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()
 
 function Write-Step([string] $Message) {
@@ -227,7 +226,7 @@ function Install-OctoMcpFiles {
         Rename-Item -LiteralPath $partialDir -NewName $Version
     }
 
-    foreach ($item in 'octomcp.cmd', 'update.ps1', 'uninstall.ps1') {
+    foreach ($item in 'octomcp.cmd', 'update.ps1', 'uninstall.ps1', 'tray.ps1', 'octomcp.ico') {
         Copy-ReleaseItem $item $InstallDir
     }
     Get-ChildItem -LiteralPath $InstallDir -File | Unblock-File
@@ -253,19 +252,17 @@ function Install-OctoMcpFiles {
     }
 }
 
-function Add-UpdateShortcut {
-    Write-Step 'Update button'
-    # In this administrator's own Start Menu only: a PowerShell shortcut the kiosk user can see would be an escape route.
-    $shortcutPath = Join-Path ([Environment]::GetFolderPath('Programs')) $UpdateShortcutName
-    $script = Join-Path $InstallDir 'update.ps1'
+function Register-Tray {
+    Write-Step 'Tray icon'
+    # For this administrator only: the tray menu opens PowerShell, which a locked-down test account must not get.
+    $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $script = Join-Path $InstallDir 'tray.ps1'
+    $command = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`""
+    Set-ItemProperty -Path $runKey -Name 'OctoMCP' -Value $command
 
-    $shell = New-Object -ComObject WScript.Shell
-    $shortcut = $shell.CreateShortcut($shortcutPath)
-    $shortcut.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $shortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`" -Gui"
-    $shortcut.Description = 'Check GitHub for a new OctoMCP release'
-    $shortcut.Save()
-    Write-Host "Added ""Update OctoMCP"" to $env:USERNAME's Start Menu."
+    # v0.2.0 used a Start Menu shortcut instead.
+    Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Programs')) 'Update OctoMCP.lnk') -ErrorAction SilentlyContinue
+    Write-Host "The OctoMCP tray icon starts when $env:USERNAME signs in."
 }
 
 function Write-OctoMcpConfig([string] $VncPassword, [string] $UserName) {
@@ -285,24 +282,50 @@ function Write-OctoMcpConfig([string] $VncPassword, [string] $UserName) {
     Write-Host "Saved to $ConfigPath (readable by $UserName and administrators)."
 }
 
-function Show-AgentSetup([string] $UserName) {
-    $addresses = Get-NetIPAddress -AddressFamily IPv4 |
-        Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } |
-        Select-Object -ExpandProperty IPAddress
+# Saved to connect.txt, which the setup wizard shows on its last page.
+function Write-ConnectionDetails([string] $UserName) {
+    # Only adapters with a default gateway, which leaves out virtual ones like WSL and VirtualBox.
+    $addresses = Get-NetIPConfiguration |
+        Where-Object { $_.IPv4DefaultGateway } |
+        ForEach-Object { $_.IPv4Address.IPAddress }
     $hostName = $env:COMPUTERNAME
-    $launcher = Join-Path $InstallDir 'octomcp.cmd'
+    $target = "$UserName@$hostName"
+    $sshArgs = @('-T', '-o', 'BatchMode=yes', $target, (Join-Path $InstallDir 'octomcp.cmd'))
+    $json = [ordered]@{ command = 'ssh'; args = $sshArgs } | ConvertTo-Json -Compress
+
+    $lines = @(
+        "Computer: $hostName ($($addresses -join ', '))"
+        "Account: $UserName"
+        ''
+        "1. On the agent's computer, connect once to accept this computer's key:"
+        ''
+        "   ssh $target exit"
+        ''
+        '2. Add OctoMCP to Claude Code:'
+        ''
+        "   claude mcp add octomcp -- ssh $($sshArgs -join ' ')"
+        ''
+        'For other MCP clients, add this stdio server:'
+        ''
+        "   $json"
+        ''
+        "If the agent's computer can't find $hostName, use one of the addresses above instead."
+    )
+    $text = $lines -join "`r`n"
+    [System.IO.File]::WriteAllText((Join-Path $ConfigDir 'connect.txt'), $text)
 
     Write-Host ''
     Write-Host 'OctoMCP is ready.' -ForegroundColor Green
     Write-Host ''
-    Write-Host "This machine: $hostName ($($addresses -join ', '))"
-    Write-Host ''
-    Write-Host 'On the agent machine, connect once by hand to accept the host key:'
-    Write-Host "  ssh -i ~/.ssh/octomcp $UserName@$hostName exit"
-    Write-Host ''
-    Write-Host 'Then add the MCP server (Claude Code):'
-    Write-Host "  claude mcp add octomcp -- ssh -T -i ~/.ssh/octomcp -o BatchMode=yes $UserName@$hostName $launcher"
-    Write-Host ''
+    Write-Host $text
+}
+
+# The setup wizard registers OctoMCP in Settings > Apps; keep its version current after updates.
+function Update-AppsEntry {
+    $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\OctoMCP_is1'
+    if (Test-Path $key) {
+        Set-ItemProperty -Path $key -Name DisplayVersion -Value $Version
+    }
 }
 
 if ($InstallDir -match '\s') {
@@ -311,6 +334,8 @@ if ($InstallDir -match '\s') {
 
 if ($FilesOnly) {
     Install-OctoMcpFiles
+    Update-AppsEntry
+    Register-Tray
     return
 }
 
@@ -324,5 +349,5 @@ Add-AuthorizedKey $keyLine $User
 $vncPassword = Install-TightVnc
 Install-OctoMcpFiles
 Write-OctoMcpConfig $vncPassword $User
-Add-UpdateShortcut
-Show-AgentSetup $User
+Register-Tray
+Write-ConnectionDetails $User

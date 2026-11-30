@@ -35,6 +35,18 @@ function Remove-OctoMcpKeys([string] $KeyFile) {
 
 Set-Location $env:TEMP
 
+Write-Step 'Running OctoMCP processes'
+# Agent sessions run node.exe from the install folder; the tray runs PowerShell with tray.ps1.
+$trayScript = Join-Path $InstallDir 'tray.ps1'
+$running = Get-CimInstance Win32_Process | Where-Object {
+    ($_.ExecutablePath -and $_.ExecutablePath.StartsWith("$InstallDir\", [StringComparison]::OrdinalIgnoreCase)) -or
+    ($_.CommandLine -and $_.CommandLine.Contains($trayScript))
+}
+foreach ($process in $running) {
+    Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+}
+Write-Host "Stopped $(@($running).Count)."
+
 Write-Step 'TightVNC Server'
 $tightVnc = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
     Where-Object { $_.DisplayName -like 'TightVNC*' } |
@@ -53,14 +65,23 @@ foreach ($profileDir in Get-ChildItem -Directory (Split-Path $env:USERPROFILE -P
     Remove-OctoMcpKeys (Join-Path $profileDir.FullName '.ssh\authorized_keys')
 }
 
-Write-Step 'Update button'
-foreach ($profileDir in Get-ChildItem -Directory (Split-Path $env:USERPROFILE -Parent)) {
-    $shortcut = Join-Path $profileDir.FullName 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Update OctoMCP.lnk'
-    if (Test-Path -LiteralPath $shortcut) {
-        Remove-Item -LiteralPath $shortcut -Force
-        Write-Host "Removed $shortcut."
+Write-Step 'Tray icon'
+# Registered for whichever administrator installed OctoMCP; their registry is loaded while they're signed in.
+foreach ($userHive in Get-ChildItem 'Registry::HKEY_USERS') {
+    $runKey = "Registry::$($userHive.Name)\Software\Microsoft\Windows\CurrentVersion\Run"
+    if (Get-ItemProperty -Path $runKey -Name 'OctoMCP' -ErrorAction SilentlyContinue) {
+        Remove-ItemProperty -Path $runKey -Name 'OctoMCP'
+        Write-Host "Removed the tray startup entry from $($userHive.PSChildName)."
     }
 }
+# v0.2.0 used a Start Menu shortcut instead.
+foreach ($profileDir in Get-ChildItem -Directory (Split-Path $env:USERPROFILE -Parent)) {
+    $shortcut = Join-Path $profileDir.FullName 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Update OctoMCP.lnk'
+    Remove-Item -LiteralPath $shortcut -Force -ErrorAction SilentlyContinue
+}
+
+# The setup wizard's entry in Settings > Apps, when this script is run directly.
+Remove-Item -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\OctoMCP_is1' -Recurse -ErrorAction SilentlyContinue
 
 Write-Step 'OctoMCP files and settings'
 foreach ($path in $InstallDir, (Join-Path $env:ProgramData 'OctoMCP')) {

@@ -32,44 +32,52 @@ Test machine
 
 ## Set up the test machine
 
-You need Windows 10 or 11 (or Server 2019+), an administrator PowerShell, and internet access for the OpenSSH install.
+You need Windows 10 or 11 (or Server 2019+) and internet access for the OpenSSH install.
 
-**1. On the agent machine, make a key** (skip if you already have one for OctoMCP):
-
-```powershell
-ssh-keygen -t ed25519 -f ~/.ssh/octomcp -C octomcp
-Get-Content ~/.ssh/octomcp.pub
-```
-
-**2. On the test machine, in an administrator PowerShell**, paste the public key into this:
+**1. On the computer the agent runs on, show your SSH public key:**
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/petmar20/OctoMCP/main/get.ps1))) -AuthorizedKey 'ssh-ed25519 AAAA... octomcp'
+type $env:USERPROFILE\.ssh\id_ed25519.pub
 ```
 
-This downloads the latest release and installs:
+No key yet? Run `ssh-keygen -t ed25519` first. A key with a passphrase works too, as long as `ssh-agent` holds it.
+
+**2. On the test machine, run `OctoMCP-Setup-<version>.exe`** from [Releases](https://github.com/petmar20/OctoMCP/releases). The setup isn't code-signed, so Windows may warn you first: choose **More info**, then **Run anyway**.
+
+The wizard asks for:
+
+- **The agent's public key.** Paste it, or open the `.pub` file.
+- **The Windows account the agent signs in as.** It defaults to you.
+
+It then installs:
 
 - OpenSSH Server, started automatically, with port 22 open.
 - TightVNC Server as a service, reachable from the test machine only, with a random password.
-- OctoMCP in `C:\OctoMCP` (only administrators can change it), with its settings in `C:\ProgramData\OctoMCP\config.json`.
-- An **Update OctoMCP** shortcut in your Start Menu.
+- OctoMCP in `C:\OctoMCP` (only administrators can change it), with its settings in `C:\ProgramData\OctoMCP`.
+- The OctoMCP tray icon, for you only.
 
-The agent signs in as the account that ran the installer. To use another local account, add `-User tester`.
+Its last page shows how to connect, with this machine's name and addresses filled in.
 
-Prefer not to pipe a script? Download `OctoMCP-<version>.zip` from [Releases](https://github.com/petmar20/OctoMCP/releases), unzip it, and run `.\install.ps1 -AuthorizedKey 'ssh-ed25519 AAAA...'` from that folder.
+To script the setup instead, run this in an administrator PowerShell:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/petmar20/OctoMCP/main/get.ps1))) -AuthorizedKey 'ssh-ed25519 AAAA...'
+```
 
 ## Connect the agent
 
-**1. Sign in once by hand** to accept the test machine's host key:
+The setup's last page, and **How to connect** in the tray menu, show these with your details filled in.
+
+**1. Connect once by hand** to accept the test machine's host key:
 
 ```powershell
-ssh -i ~/.ssh/octomcp tester@testbox exit
+ssh tester@testbox exit
 ```
 
 **2. Add the server.** For Claude Code:
 
 ```powershell
-claude mcp add octomcp -- ssh -T -i ~/.ssh/octomcp -o BatchMode=yes tester@testbox C:\OctoMCP\octomcp.cmd
+claude mcp add octomcp -- ssh -T -o BatchMode=yes tester@testbox C:\OctoMCP\octomcp.cmd
 ```
 
 For any other MCP client, use this stdio server entry:
@@ -79,13 +87,13 @@ For any other MCP client, use this stdio server entry:
   "mcpServers": {
     "octomcp": {
       "command": "ssh",
-      "args": ["-T", "-i", "~/.ssh/octomcp", "-o", "BatchMode=yes", "tester@testbox", "C:\\OctoMCP\\octomcp.cmd"]
+      "args": ["-T", "-o", "BatchMode=yes", "tester@testbox", "C:\\OctoMCP\\octomcp.cmd"]
     }
   }
 }
 ```
 
-The installer prints both lines with your machine's name filled in.
+ssh uses your default key. To use another, add `-i path\to\key` before `tester@testbox`.
 
 ## Tools
 
@@ -124,14 +132,13 @@ Environment variables `VNC_HOST`, `VNC_PORT`, `VNC_PASSWORD` and `OCTOMCP_MAX_IM
 OctoMCP gives whoever holds the SSH key full control of the test machine's screen, keyboard and command line.
 
 - Use it on test machines only, never on a machine with real data or credentials.
-- Use a key made just for OctoMCP.
 - Sign the agent in with a standard account when you can. An administrator account can also undo the lockdown you're testing.
 
 ## Update
 
-On the test machine, open **Update OctoMCP** from the Start Menu. It checks GitHub, asks before updating, and asks for administrator rights only to install.
+On the test machine, right-click the OctoMCP tray icon and choose **Check for updates**. It asks before updating, and asks for administrator rights only to install. The tray also checks twice a day and shows a notification when a new release is out.
 
-The shortcut is only in the Start Menu of the administrator who ran the installer, so a locked-down test account doesn't get a PowerShell launcher.
+The tray icon starts only for the administrator who ran the setup. A locked-down test account doesn't get it, since its menu opens PowerShell and Notepad.
 
 From an administrator PowerShell instead:
 
@@ -145,13 +152,9 @@ Each version is kept in its own folder under `C:\OctoMCP\versions`, so an agent 
 
 ## Uninstall
 
-On the test machine, in an administrator PowerShell:
+On the test machine, uninstall **OctoMCP** in Settings > Apps, or run `C:\OctoMCP\uninstall.ps1` in an administrator PowerShell.
 
-```powershell
-C:\OctoMCP\uninstall.ps1
-```
-
-This removes TightVNC, OctoMCP, its settings, the update shortcut and the SSH keys it added. Add `-RemoveOpenSsh` to also remove OpenSSH Server.
+This removes TightVNC, OctoMCP, its settings, the tray icon and the SSH keys it added. Add `-RemoveOpenSsh` to also remove OpenSSH Server.
 
 ## Develop
 

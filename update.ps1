@@ -14,7 +14,7 @@
     Install this release tag (for example v0.1.1) instead of the latest. Use it to roll back.
 
 .PARAMETER Gui
-    Ask and report in dialog boxes. The "Update OctoMCP" Start Menu shortcut uses this.
+    Ask and report in dialog boxes. The tray icon's "Check for updates" uses this.
 
 .PARAMETER Confirmed
     Skip the "Update now?" question. Used when the script restarts itself as administrator.
