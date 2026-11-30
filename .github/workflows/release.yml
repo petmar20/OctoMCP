@@ -40,7 +40,8 @@ jobs:
         run: |
           $stage = 'dist/OctoMCP'
           New-Item -ItemType Directory -Force "$stage/node", "$stage/tightvnc" | Out-Null
-          Copy-Item install.ps1, uninstall.ps1, octomcp.cmd, LICENSE, THIRD_PARTY_NOTICES.md $stage
+          Copy-Item install.ps1, update.ps1, uninstall.ps1, octomcp.cmd, LICENSE, THIRD_PARTY_NOTICES.md $stage
+          Set-Content -Path "$stage/VERSION" -Value '${{ inputs.tag || github.ref_name }}' -NoNewline
           Copy-Item server -Destination $stage -Recurse
           Push-Location "$stage/server"
           Remove-Item -Recurse -Force node_modules, test -ErrorAction SilentlyContinue
@@ -74,11 +75,14 @@ jobs:
       - name: Zip
         run: |
           $tag = '${{ inputs.tag || github.ref_name }}'
-          Compress-Archive -Path dist/OctoMCP/* -DestinationPath "dist/OctoMCP-$tag.zip"
+          $zip = "dist/OctoMCP-$tag.zip"
+          Compress-Archive -Path dist/OctoMCP/* -DestinationPath $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          Set-Content -Path "$zip.sha256" -Value "$hash  OctoMCP-$tag.zip" -NoNewline
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = '${{ inputs.tag || github.ref_name }}'
-          gh release create $tag "dist/OctoMCP-$tag.zip" get.ps1 --title "OctoMCP $tag" --generate-notes
+          gh release create $tag "dist/OctoMCP-$tag.zip" "dist/OctoMCP-$tag.zip.sha256" get.ps1 --title "OctoMCP $tag" --generate-notes

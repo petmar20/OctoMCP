@@ -1,6 +1,6 @@
 {
   "name": "octomcp-server",
-  "version": "0.1.1",
+  "version": "0.0.0",
   "description": "MCP server that lets an AI agent see and drive a Windows desktop over VNC, and run commands on it.",
   "license": "MIT",
   "private": true,

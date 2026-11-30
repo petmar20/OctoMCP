@@ -53,6 +53,15 @@ foreach ($profileDir in Get-ChildItem -Directory (Split-Path $env:USERPROFILE -P
     Remove-OctoMcpKeys (Join-Path $profileDir.FullName '.ssh\authorized_keys')
 }
 
+Write-Step 'Update button'
+foreach ($profileDir in Get-ChildItem -Directory (Split-Path $env:USERPROFILE -Parent)) {
+    $shortcut = Join-Path $profileDir.FullName 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Update OctoMCP.lnk'
+    if (Test-Path -LiteralPath $shortcut) {
+        Remove-Item -LiteralPath $shortcut -Force
+        Write-Host "Removed $shortcut."
+    }
+}
+
 Write-Step 'OctoMCP files and settings'
 foreach ($path in $InstallDir, (Join-Path $env:ProgramData 'OctoMCP')) {
     if (Test-Path -LiteralPath $path) {

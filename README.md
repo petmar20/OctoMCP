@@ -51,7 +51,8 @@ This downloads the latest release and installs:
 
 - OpenSSH Server, started automatically, with port 22 open.
 - TightVNC Server as a service, reachable from the test machine only, with a random password.
-- OctoMCP in `C:\OctoMCP`, with its settings in `C:\ProgramData\OctoMCP\config.json`.
+- OctoMCP in `C:\OctoMCP` (only administrators can change it), with its settings in `C:\ProgramData\OctoMCP\config.json`.
+- An **Update OctoMCP** shortcut in your Start Menu.
 
 The agent signs in as the account that ran the installer. To use another local account, add `-User tester`.
 
@@ -126,6 +127,22 @@ OctoMCP gives whoever holds the SSH key full control of the test machine's scree
 - Use a key made just for OctoMCP.
 - Sign the agent in with a standard account when you can. An administrator account can also undo the lockdown you're testing.
 
+## Update
+
+On the test machine, open **Update OctoMCP** from the Start Menu. It checks GitHub, asks before updating, and asks for administrator rights only to install.
+
+The shortcut is only in the Start Menu of the administrator who ran the installer, so a locked-down test account doesn't get a PowerShell launcher.
+
+From an administrator PowerShell instead:
+
+```powershell
+C:\OctoMCP\update.ps1          # update to the latest release
+C:\OctoMCP\update.ps1 -Check   # only check
+C:\OctoMCP\update.ps1 -Version v0.2.0   # install a specific release, for example to roll back
+```
+
+Each version is kept in its own folder under `C:\OctoMCP\versions`, so an agent that's connected during an update keeps working. It switches to the new version when it reconnects. Updates leave TightVNC, OpenSSH, settings and keys alone.
+
 ## Uninstall
 
 On the test machine, in an administrator PowerShell:
@@ -134,7 +151,7 @@ On the test machine, in an administrator PowerShell:
 C:\OctoMCP\uninstall.ps1
 ```
 
-This removes TightVNC, OctoMCP, its settings and the SSH keys it added. Add `-RemoveOpenSsh` to also remove OpenSSH Server.
+This removes TightVNC, OctoMCP, its settings, the update shortcut and the SSH keys it added. Add `-RemoveOpenSsh` to also remove OpenSSH Server.
 
 ## Develop
 

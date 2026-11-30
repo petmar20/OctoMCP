@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { loadConfig } from "./config.js";
 import { VncSession } from "./vnc.js";
@@ -9,7 +10,16 @@ import { runCommand } from "./command.js";
 const config = loadConfig();
 const vnc = new VncSession(config);
 
-const server = new McpServer({ name: "octomcp", version: "0.1.1" });
+// The release build writes VERSION next to the server folder.
+function readVersion() {
+  try {
+    return readFileSync(new URL("../../VERSION", import.meta.url), "utf8").trim();
+  } catch {
+    return "dev";
+  }
+}
+
+const server = new McpServer({ name: "octomcp", version: readVersion() });
 
 const COORDINATE_NOTE = "Coordinates are pixels in the latest screenshot image.";
 const screenshotOption = z

@@ -15,18 +15,24 @@
 
 .PARAMETER InstallDir
     Where OctoMCP is installed. No spaces allowed, since it goes on the SSH command line.
+
+.PARAMETER FilesOnly
+    Only install this release's OctoMCP files. update.ps1 uses this.
 #>
 [CmdletBinding()]
 param(
     [string] $AuthorizedKey,
     [string] $User = $env:USERNAME,
-    [string] $InstallDir = 'C:\OctoMCP'
+    [string] $InstallDir = 'C:\OctoMCP',
+    [switch] $FilesOnly
 )
 
 $ErrorActionPreference = 'Stop'
 $ConfigDir = Join-Path $env:ProgramData 'OctoMCP'
 $ConfigPath = Join-Path $ConfigDir 'config.json'
 $KeyComment = 'octomcp'
+$UpdateShortcutName = 'Update OctoMCP.lnk'
+$Version = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()
 
 function Write-Step([string] $Message) {
     Write-Host ''
@@ -183,24 +189,83 @@ function Install-TightVnc {
     return $vncPassword
 }
 
+function Copy-ReleaseItem([string] $Name, [string] $Destination) {
+    $source = Join-Path $PSScriptRoot $Name
+    if (-not (Test-Path -LiteralPath $source)) {
+        throw "$Name is missing next to install.ps1. Use the OctoMCP release zip."
+    }
+    Copy-Item -LiteralPath $source -Destination $Destination -Recurse -Force
+}
+
+function Protect-InstallDir {
+    # Only administrators may change OctoMCP's files, since they run as the agent's account.
+    & icacls.exe $InstallDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' /grant:r '*S-1-5-32-544:(OI)(CI)F' `
+        /grant:r '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+}
+
+# Each version gets its own folder, and the "current" file picks one. Sessions that are already
+# running keep their files, and new sessions start the new version.
 function Install-OctoMcpFiles {
-    Write-Step "OctoMCP files in $InstallDir"
+    Write-Step "OctoMCP $Version in $InstallDir"
+    New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'versions') | Out-Null
+    Protect-InstallDir
 
-    $serverDir = Join-Path $InstallDir 'server'
-    if (Test-Path -LiteralPath $serverDir) {
-        Remove-Item -LiteralPath $serverDir -Recurse -Force
+    $versionDir = Join-Path $InstallDir "versions\$Version"
+    if (Test-Path -LiteralPath $versionDir) {
+        Write-Host "$Version is already there."
     }
-    New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-
-    foreach ($item in 'node', 'server', 'octomcp.cmd', 'uninstall.ps1') {
-        $source = Join-Path $PSScriptRoot $item
-        if (-not (Test-Path -LiteralPath $source)) {
-            throw "$item is missing next to install.ps1. Use the OctoMCP release zip."
+    else {
+        $partialDir = "$versionDir.partial"
+        if (Test-Path -LiteralPath $partialDir) {
+            Remove-Item -LiteralPath $partialDir -Recurse -Force
         }
-        Copy-Item -LiteralPath $source -Destination $InstallDir -Recurse -Force
+        New-Item -ItemType Directory -Path $partialDir | Out-Null
+        foreach ($item in 'node', 'server', 'VERSION') {
+            Copy-ReleaseItem $item $partialDir
+        }
+        Get-ChildItem -LiteralPath $partialDir -Recurse -File | Unblock-File
+        Rename-Item -LiteralPath $partialDir -NewName $Version
     }
-    Get-ChildItem -LiteralPath $InstallDir -Recurse -File | Unblock-File
-    Write-Host 'Copied.'
+
+    foreach ($item in 'octomcp.cmd', 'update.ps1', 'uninstall.ps1') {
+        Copy-ReleaseItem $item $InstallDir
+    }
+    Get-ChildItem -LiteralPath $InstallDir -File | Unblock-File
+
+    $currentPath = Join-Path $InstallDir 'current'
+    $previous = $null
+    if (Test-Path -LiteralPath $currentPath) {
+        $previous = (Get-Content -LiteralPath $currentPath -Raw).Trim()
+    }
+    [System.IO.File]::WriteAllText($currentPath, $Version)
+    Write-Host "New sessions use $Version."
+
+    # Layout from 0.1.x, which kept one copy at the top level.
+    foreach ($legacy in 'node', 'server') {
+        Remove-Item -LiteralPath (Join-Path $InstallDir $legacy) -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    # Keep the current and previous versions. A version still in use can't be deleted yet; the next update retries.
+    foreach ($dir in Get-ChildItem -LiteralPath (Join-Path $InstallDir 'versions') -Directory) {
+        if ($dir.Name -ne $Version -and $dir.Name -ne $previous) {
+            Remove-Item -LiteralPath $dir.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Add-UpdateShortcut {
+    Write-Step 'Update button'
+    # In this administrator's own Start Menu only: a PowerShell shortcut the kiosk user can see would be an escape route.
+    $shortcutPath = Join-Path ([Environment]::GetFolderPath('Programs')) $UpdateShortcutName
+    $script = Join-Path $InstallDir 'update.ps1'
+
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut($shortcutPath)
+    $shortcut.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $shortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`" -Gui"
+    $shortcut.Description = 'Check GitHub for a new OctoMCP release'
+    $shortcut.Save()
+    Write-Host "Added ""Update OctoMCP"" to $env:USERNAME's Start Menu."
 }
 
 function Write-OctoMcpConfig([string] $VncPassword, [string] $UserName) {
@@ -243,6 +308,12 @@ function Show-AgentSetup([string] $UserName) {
 if ($InstallDir -match '\s') {
     throw 'InstallDir must not contain spaces.'
 }
+
+if ($FilesOnly) {
+    Install-OctoMcpFiles
+    return
+}
+
 if (-not (Get-LocalUser -Name $User -ErrorAction SilentlyContinue)) {
     throw "There's no local account named $User. Pass -User with the account the agent should sign in as."
 }
@@ -253,4 +324,5 @@ Add-AuthorizedKey $keyLine $User
 $vncPassword = Install-TightVnc
 Install-OctoMcpFiles
 Write-OctoMcpConfig $vncPassword $User
+Add-UpdateShortcut
 Show-AgentSetup $User
