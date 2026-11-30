@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="OctoMCP octopus">
+  <g fill="none" stroke="#7c3aed" stroke-width="9" stroke-linecap="round">
+    <path d="M30 70 C18 82 14 96 22 108"/>
+    <path d="M44 78 C38 92 38 106 46 116"/>
+    <path d="M58 82 C56 96 58 108 64 118"/>
+    <path d="M70 82 C74 96 80 106 88 114"/>
+    <path d="M84 78 C92 90 100 100 108 104"/>
+    <path d="M98 70 C108 78 116 84 120 94"/>
+  </g>
+  <ellipse cx="64" cy="50" rx="40" ry="38" fill="#8b5cf6"/>
+  <ellipse cx="50" cy="30" rx="10" ry="6" fill="#a78bfa" transform="rotate(-25 50 30)"/>
+  <circle cx="50" cy="54" r="9" fill="#ffffff"/>
+  <circle cx="78" cy="54" r="9" fill="#ffffff"/>
+  <circle cx="52" cy="56" r="4.5" fill="#1e1b4b"/>
+  <circle cx="80" cy="56" r="4.5" fill="#1e1b4b"/>
+  <path d="M56 70 Q64 76 72 70" fill="none" stroke="#1e1b4b" stroke-width="3" stroke-linecap="round"/>
+</svg>

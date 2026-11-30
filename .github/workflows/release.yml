@@ -1,0 +1,84 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build a release for, e.g. v0.1.0"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  NODE_VERSION: "24.12.0"
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Test the server
+        working-directory: server
+        run: |
+          npm ci
+          npm test
+
+      - name: Stage files
+        run: |
+          $stage = 'dist/OctoMCP'
+          New-Item -ItemType Directory -Force "$stage/node", "$stage/tightvnc" | Out-Null
+          Copy-Item install.ps1, uninstall.ps1, octomcp.cmd, LICENSE, THIRD_PARTY_NOTICES.md $stage
+          Copy-Item server -Destination $stage -Recurse
+          Push-Location "$stage/server"
+          Remove-Item -Recurse -Force node_modules, test -ErrorAction SilentlyContinue
+          npm ci --omit=dev
+          Pop-Location
+
+      - name: Download Node.js
+        run: |
+          $base = "https://nodejs.org/dist/v$env:NODE_VERSION"
+          Invoke-WebRequest "$base/win-x64/node.exe" -OutFile dist/OctoMCP/node/node.exe
+          Invoke-WebRequest "$base/LICENSE" -OutFile dist/OctoMCP/node/LICENSE
+          $sums = (Invoke-WebRequest "$base/SHASUMS256.txt").Content -split "`n"
+          $expected = ($sums | Where-Object { $_ -match ' win-x64/node\.exe$' }) -split '\s+' | Select-Object -First 1
+          $actual = (Get-FileHash dist/OctoMCP/node/node.exe -Algorithm SHA256).Hash
+          if ($actual -ne $expected) { throw "node.exe checksum mismatch: $actual vs $expected" }
+
+      - name: Download TightVNC
+        run: |
+          $page = (Invoke-WebRequest 'https://www.tightvnc.com/download.php' -UseBasicParsing).Content
+          $match = [regex]::Match($page, 'download/[\d.]+/tightvnc-[\d.]+-gpl-setup-64bit\.msi')
+          if (-not $match.Success) { throw 'No 64-bit TightVNC MSI link on the download page.' }
+          $url = "https://www.tightvnc.com/$($match.Value)"
+          $msi = "dist/OctoMCP/tightvnc/$(Split-Path $match.Value -Leaf)"
+          Write-Host "Downloading $url"
+          Invoke-WebRequest $url -OutFile $msi
+          $signature = Get-AuthenticodeSignature $msi
+          if ($signature.Status -ne 'Valid') { throw "TightVNC signature is $($signature.Status)" }
+          Write-Host "Signed by: $($signature.SignerCertificate.Subject)"
+          if ($signature.SignerCertificate.Subject -notmatch 'GlavSoft') { throw 'TightVNC is not signed by GlavSoft.' }
+
+      - name: Zip
+        run: |
+          $tag = '${{ inputs.tag || github.ref_name }}'
+          Compress-Archive -Path dist/OctoMCP/* -DestinationPath "dist/OctoMCP-$tag.zip"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = '${{ inputs.tag || github.ref_name }}'
+          gh release create $tag "dist/OctoMCP-$tag.zip" get.ps1 --title "OctoMCP $tag" --generate-notes
