@@ -9,12 +9,31 @@ import { runCommand } from "./command.js";
 const config = loadConfig();
 const vnc = new VncSession(config);
 
-const server = new McpServer({ name: "octomcp", version: "0.1.0" });
+const server = new McpServer({ name: "octomcp", version: "0.1.1" });
 
 const COORDINATE_NOTE = "Coordinates are pixels in the latest screenshot image.";
+const screenshotOption = z
+  .boolean()
+  .default(false)
+  .describe("Also return a screenshot taken after the action, instead of calling screenshot separately.");
 
-function text(message) {
-  return { content: [{ type: "text", text: message }] };
+async function screenshotContent(delayMs = 0) {
+  const shot = await vnc.screenshot(delayMs);
+  return [
+    { type: "image", data: shot.png.toString("base64"), mimeType: "image/png" },
+    {
+      type: "text",
+      text: `Image is ${shot.width}x${shot.height} (screen is ${shot.screenWidth}x${shot.screenHeight}). Use image coordinates for clicks.`,
+    },
+  ];
+}
+
+async function actionResult(message, withScreenshot) {
+  const content = [{ type: "text", text: message }];
+  if (withScreenshot) {
+    content.push(...(await screenshotContent()));
+  }
+  return { content };
 }
 
 // Turns thrown errors into tool errors the agent can read, instead of protocol failures.
@@ -38,18 +57,7 @@ server.registerTool(
     },
     annotations: { readOnlyHint: true },
   },
-  tool(async ({ delayMs }) => {
-    const shot = await vnc.screenshot(delayMs);
-    return {
-      content: [
-        { type: "image", data: shot.png.toString("base64"), mimeType: "image/png" },
-        {
-          type: "text",
-          text: `Image is ${shot.width}x${shot.height} (screen is ${shot.screenWidth}x${shot.screenHeight}). Use image coordinates for clicks.`,
-        },
-      ],
-    };
-  }),
+  tool(async ({ delayMs }) => ({ content: await screenshotContent(delayMs) })),
 );
 
 server.registerTool(
@@ -62,11 +70,12 @@ server.registerTool(
       y: z.number(),
       button: z.enum(["left", "right", "middle"]).default("left"),
       double: z.boolean().default(false).describe("Double-click."),
+      screenshot: screenshotOption,
     },
   },
-  tool(async ({ x, y, button, double }) => {
+  tool(async ({ x, y, button, double, screenshot }) => {
     await vnc.click(x, y, button, double);
-    return text(`Clicked ${button}${double ? " (double)" : ""} at ${x},${y}.`);
+    return actionResult(`Clicked ${button}${double ? " (double)" : ""} at ${x},${y}.`, screenshot);
   }),
 );
 
@@ -75,11 +84,11 @@ server.registerTool(
   {
     title: "Move mouse",
     description: `Move the pointer without clicking, for hover menus and tooltips. ${COORDINATE_NOTE}`,
-    inputSchema: { x: z.number(), y: z.number() },
+    inputSchema: { x: z.number(), y: z.number(), screenshot: screenshotOption },
   },
-  tool(async ({ x, y }) => {
+  tool(async ({ x, y, screenshot }) => {
     await vnc.moveMouse(x, y);
-    return text(`Pointer at ${x},${y}.`);
+    return actionResult(`Pointer at ${x},${y}.`, screenshot);
   }),
 );
 
@@ -88,11 +97,17 @@ server.registerTool(
   {
     title: "Drag",
     description: `Hold the left button and drag from one point to another. ${COORDINATE_NOTE}`,
-    inputSchema: { fromX: z.number(), fromY: z.number(), toX: z.number(), toY: z.number() },
+    inputSchema: {
+      fromX: z.number(),
+      fromY: z.number(),
+      toX: z.number(),
+      toY: z.number(),
+      screenshot: screenshotOption,
+    },
   },
-  tool(async ({ fromX, fromY, toX, toY }) => {
+  tool(async ({ fromX, fromY, toX, toY, screenshot }) => {
     await vnc.drag(fromX, fromY, toX, toY);
-    return text(`Dragged from ${fromX},${fromY} to ${toX},${toY}.`);
+    return actionResult(`Dragged from ${fromX},${fromY} to ${toX},${toY}.`, screenshot);
   }),
 );
 
@@ -106,11 +121,12 @@ server.registerTool(
       y: z.number(),
       direction: z.enum(["up", "down", "left", "right"]),
       amount: z.number().int().min(1).max(50).default(3).describe("Wheel notches."),
+      screenshot: screenshotOption,
     },
   },
-  tool(async ({ x, y, direction, amount }) => {
+  tool(async ({ x, y, direction, amount, screenshot }) => {
     await vnc.scroll(x, y, direction, amount);
-    return text(`Scrolled ${direction} ${amount} at ${x},${y}.`);
+    return actionResult(`Scrolled ${direction} ${amount} at ${x},${y}.`, screenshot);
   }),
 );
 
@@ -119,11 +135,11 @@ server.registerTool(
   {
     title: "Type text",
     description: "Type text with the keyboard. A newline presses Enter.",
-    inputSchema: { text: z.string().min(1) },
+    inputSchema: { text: z.string().min(1), screenshot: screenshotOption },
   },
-  tool(async ({ text: input }) => {
-    await vnc.typeText(input);
-    return text(`Typed ${[...input].length} characters.`);
+  tool(async ({ text, screenshot }) => {
+    await vnc.typeText(text);
+    return actionResult(`Typed ${[...text].length} characters.`, screenshot);
   }),
 );
 
@@ -133,11 +149,11 @@ server.registerTool(
     title: "Press keys",
     description:
       'Press a key or a combination, joined with "+". Examples: "enter", "alt+f4", "ctrl+alt+delete", "win+r", "ctrl+shift+esc".',
-    inputSchema: { keys: z.string().min(1) },
+    inputSchema: { keys: z.string().min(1), screenshot: screenshotOption },
   },
-  tool(async ({ keys }) => {
+  tool(async ({ keys, screenshot }) => {
     await vnc.pressKeys(keys);
-    return text(`Pressed ${keys}.`);
+    return actionResult(`Pressed ${keys}.`, screenshot);
   }),
 );
 
@@ -164,3 +180,6 @@ server.registerTool(
 );
 
 await server.connect(new StdioServerTransport());
+
+// Connect now so the first screenshot doesn't wait for the VNC handshake. Errors show up on first use.
+vnc.ensureConnected().catch(() => {});

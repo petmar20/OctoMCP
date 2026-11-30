@@ -1,6 +1,6 @@
 {
   "name": "octomcp-server",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "MCP server that lets an AI agent see and drive a Windows desktop over VNC, and run commands on it.",
   "license": "MIT",
   "private": true,
@@ -14,11 +14,11 @@
   },
   "scripts": {
     "start": "node src/index.js",
-    "test": "node --test"
+    "test": "node --test \"test/*.test.js\""
   },
   "dependencies": {
-    "@computernewb/nodejs-rfb": "^0.4.5",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "des.js": "^1.1.0",
     "pngjs": "^7.0.0",
     "zod": "^4.0.0"
   }

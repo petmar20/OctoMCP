@@ -1,227 +1,169 @@
-import { VncClient } from "@computernewb/nodejs-rfb";
+import { RfbClient } from "./rfb.js";
 import { fitSize, downscaleRgba, encodePng } from "./image.js";
 import { keysymForChar, parseKeyCombo } from "./keys.js";
 
-const CONNECT_TIMEOUT_MS = 15000;
-const FRAME_TIMEOUT_MS = 5000;
-const INPUT_DELAY_MS = 25;
+// Give the desktop this long to react to input before a screenshot.
+const SETTLE_AFTER_INPUT_MS = 150;
+const POINTER_GAP_MS = 10;
+// Typing pauses briefly after each batch, so a long text doesn't flood the target app's input queue.
+const TYPING_BATCH = 32;
+const TYPING_BATCH_GAP_MS = 10;
+const DRAG_STEPS = 10;
+const DRAG_STEP_MS = 15;
 
 const BUTTON_MASKS = { left: 1, middle: 2, right: 4 };
 const SCROLL_MASKS = { up: 8, down: 16, left: 32, right: 64 };
 
-// 32-bit little-endian RGBA, the layout the screenshot code reads.
-const RGBA_FORMAT = {
-  bitsPerPixel: 32,
-  depth: 24,
-  bigEndianFlag: 0,
-  trueColorFlag: 1,
-  redMax: 255,
-  greenMax: 255,
-  blueMax: 255,
-  redShift: 0,
-  greenShift: 8,
-  blueShift: 16,
-};
-
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * One VNC connection to the desktop, opened on first use and reopened if it drops.
+ * The desktop behind one VNC connection, opened on first use and reopened if it drops.
  * Tool coordinates are in screenshot image space and are scaled up to screen pixels here.
  */
 export class VncSession {
   constructor(config) {
     this.config = config;
     this.client = null;
-    this.ready = null;
+    this.connecting = null;
+    this.lastInputAt = 0;
   }
 
-  ensureConnected() {
-    if (!this.ready) {
-      this.ready = this.#connect().catch((error) => {
-        this.#reset();
-        throw error;
-      });
-    }
-    return this.ready;
-  }
+  async ensureConnected() {
+    if (this.client && !this.client.closed) return this.client;
 
-  #connect() {
-    return new Promise((resolve, reject) => {
-      const client = new VncClient({ fps: 2 });
-      this.client = client;
-
-      const timer = setTimeout(() => {
-        reject(new Error(`No answer from the VNC server at ${this.config.vncHost}:${this.config.vncPort}.`));
-      }, CONNECT_TIMEOUT_MS);
-
-      client.on("authError", () => {
-        clearTimeout(timer);
-        reject(new Error("The VNC server rejected the password."));
-      });
-      client.on("connectError", (error) => {
-        clearTimeout(timer);
-        reject(new Error(`Can't reach the VNC server: ${error.message}`));
-      });
-      client.on("closed", () => this.#reset());
-      client.on("disconnected", () => this.#reset());
-
-      // The library starts in the server's pixel format; switch to RGBA, then wait for a frame in it.
-      client.once("firstFrameUpdate", () => {
-        client.setPixelFormat(RGBA_FORMAT);
-        client.requestFrameUpdate(true);
-        client.once("frameUpdated", () => {
-          clearTimeout(timer);
-          resolve();
-        });
-      });
-
-      client.connect({
-        host: this.config.vncHost,
-        port: this.config.vncPort,
-        path: null,
-        auth: { password: this.config.vncPassword },
-      });
+    this.connecting ??= RfbClient.connect({
+      host: this.config.vncHost,
+      port: this.config.vncPort,
+      password: this.config.vncPassword,
+    }).finally(() => {
+      this.connecting = null;
     });
+
+    this.client = await this.connecting;
+    return this.client;
   }
 
-  #reset() {
-    if (this.client) {
-      this.client.removeAllListeners();
-      try {
-        this.client.disconnect();
-      } catch {
-        // Already closed.
-      }
-    }
-    this.client = null;
-    this.ready = null;
+  #imageSize(client) {
+    return fitSize(client.width, client.height, this.config.maxImageEdge);
   }
 
-  #imageSize() {
-    return fitSize(this.client.clientWidth, this.client.clientHeight, this.config.maxImageEdge);
-  }
-
-  #toScreen(x, y) {
-    const image = this.#imageSize();
-    const screenX = Math.round((x * this.client.clientWidth) / image.width);
-    const screenY = Math.round((y * this.client.clientHeight) / image.height);
+  #toScreen(client, x, y) {
+    const image = this.#imageSize(client);
+    const screenX = Math.round((x * client.width) / image.width);
+    const screenY = Math.round((y * client.height) / image.height);
     return {
-      x: Math.min(Math.max(screenX, 0), this.client.clientWidth - 1),
-      y: Math.min(Math.max(screenY, 0), this.client.clientHeight - 1),
+      x: Math.min(Math.max(screenX, 0), client.width - 1),
+      y: Math.min(Math.max(screenY, 0), client.height - 1),
     };
-  }
-
-  #waitForFrame() {
-    return new Promise((resolve) => {
-      const timer = setTimeout(resolve, FRAME_TIMEOUT_MS);
-      this.client.once("frameUpdated", () => {
-        clearTimeout(timer);
-        resolve();
-      });
-    });
   }
 
   async screenshot(delayMs = 0) {
-    await this.ensureConnected();
-    if (delayMs > 0) await sleep(delayMs);
+    const client = await this.ensureConnected();
+    const untilSettled = this.lastInputAt + SETTLE_AFTER_INPUT_MS - Date.now();
+    const wait = Math.max(delayMs, untilSettled);
+    if (wait > 0) await sleep(wait);
 
-    const frame = this.#waitForFrame();
-    this.client.requestFrameUpdate(true);
-    await frame;
+    await client.refresh();
+    if (client.closed) throw new Error("The VNC connection closed. Try again.");
 
-    const screenWidth = this.client.clientWidth;
-    const screenHeight = this.client.clientHeight;
-    const image = this.#imageSize();
-    const rgba = downscaleRgba(this.client.fb, screenWidth, screenHeight, image.width, image.height);
+    const image = this.#imageSize(client);
+    let pixels = client.framebuffer;
+    if (image.width !== client.width || image.height !== client.height) {
+      pixels = downscaleRgba(pixels, client.width, client.height, image.width, image.height);
+    }
 
     return {
-      png: encodePng(rgba, image.width, image.height),
+      png: encodePng(pixels, image.width, image.height),
       width: image.width,
       height: image.height,
-      screenWidth,
-      screenHeight,
+      screenWidth: client.width,
+      screenHeight: client.height,
     };
   }
 
+  #inputDone() {
+    this.lastInputAt = Date.now();
+  }
+
   async moveMouse(x, y) {
-    await this.ensureConnected();
-    const point = this.#toScreen(x, y);
-    this.client.sendPointerEvent(point.x, point.y, 0);
-    await sleep(INPUT_DELAY_MS);
+    const client = await this.ensureConnected();
+    const point = this.#toScreen(client, x, y);
+    client.sendPointer(point.x, point.y, 0);
+    this.#inputDone();
   }
 
   async click(x, y, button = "left", double = false) {
-    await this.ensureConnected();
-    const point = this.#toScreen(x, y);
+    const client = await this.ensureConnected();
+    const point = this.#toScreen(client, x, y);
     const mask = BUTTON_MASKS[button];
-    const clicks = double ? 2 : 1;
 
-    this.client.sendPointerEvent(point.x, point.y, 0);
-    await sleep(INPUT_DELAY_MS);
-    for (let i = 0; i < clicks; i++) {
-      this.client.sendPointerEvent(point.x, point.y, mask);
-      await sleep(INPUT_DELAY_MS);
-      this.client.sendPointerEvent(point.x, point.y, 0);
-      await sleep(INPUT_DELAY_MS);
+    client.sendPointer(point.x, point.y, 0);
+    for (let i = 0; i < (double ? 2 : 1); i++) {
+      await sleep(POINTER_GAP_MS);
+      client.sendPointer(point.x, point.y, mask);
+      await sleep(POINTER_GAP_MS);
+      client.sendPointer(point.x, point.y, 0);
     }
+    this.#inputDone();
   }
 
   async drag(fromX, fromY, toX, toY) {
-    await this.ensureConnected();
-    const from = this.#toScreen(fromX, fromY);
-    const to = this.#toScreen(toX, toY);
-    const steps = 20;
+    const client = await this.ensureConnected();
+    const from = this.#toScreen(client, fromX, fromY);
+    const to = this.#toScreen(client, toX, toY);
+    const left = BUTTON_MASKS.left;
 
-    this.client.sendPointerEvent(from.x, from.y, 0);
-    await sleep(INPUT_DELAY_MS);
-    this.client.sendPointerEvent(from.x, from.y, BUTTON_MASKS.left);
-    await sleep(INPUT_DELAY_MS);
-    for (let step = 1; step <= steps; step++) {
-      const x = Math.round(from.x + ((to.x - from.x) * step) / steps);
-      const y = Math.round(from.y + ((to.y - from.y) * step) / steps);
-      this.client.sendPointerEvent(x, y, BUTTON_MASKS.left);
-      await sleep(INPUT_DELAY_MS);
+    client.sendPointer(from.x, from.y, 0);
+    await sleep(POINTER_GAP_MS);
+    client.sendPointer(from.x, from.y, left);
+    for (let step = 1; step <= DRAG_STEPS; step++) {
+      await sleep(DRAG_STEP_MS);
+      const x = Math.round(from.x + ((to.x - from.x) * step) / DRAG_STEPS);
+      const y = Math.round(from.y + ((to.y - from.y) * step) / DRAG_STEPS);
+      client.sendPointer(x, y, left);
     }
-    this.client.sendPointerEvent(to.x, to.y, 0);
-    await sleep(INPUT_DELAY_MS);
+    await sleep(POINTER_GAP_MS);
+    client.sendPointer(to.x, to.y, 0);
+    this.#inputDone();
   }
 
   async scroll(x, y, direction, amount) {
-    await this.ensureConnected();
-    const point = this.#toScreen(x, y);
+    const client = await this.ensureConnected();
+    const point = this.#toScreen(client, x, y);
     const mask = SCROLL_MASKS[direction];
 
+    client.sendPointer(point.x, point.y, 0);
     for (let i = 0; i < amount; i++) {
-      this.client.sendPointerEvent(point.x, point.y, mask);
-      await sleep(INPUT_DELAY_MS);
-      this.client.sendPointerEvent(point.x, point.y, 0);
-      await sleep(INPUT_DELAY_MS);
+      client.sendPointer(point.x, point.y, mask);
+      client.sendPointer(point.x, point.y, 0);
+      await sleep(POINTER_GAP_MS);
     }
+    this.#inputDone();
   }
 
   async pressKeys(combo) {
     const keysyms = parseKeyCombo(combo);
-    await this.ensureConnected();
+    const client = await this.ensureConnected();
 
     for (const keysym of keysyms) {
-      this.client.sendKeyEvent(keysym, true);
-      await sleep(INPUT_DELAY_MS);
+      client.sendKey(keysym, true);
     }
+    await sleep(POINTER_GAP_MS);
     for (const keysym of [...keysyms].reverse()) {
-      this.client.sendKeyEvent(keysym, false);
-      await sleep(INPUT_DELAY_MS);
+      client.sendKey(keysym, false);
     }
+    this.#inputDone();
   }
 
   async typeText(text) {
-    await this.ensureConnected();
-    for (const char of text) {
-      const keysym = keysymForChar(char);
-      this.client.sendKeyEvent(keysym, true);
-      await sleep(INPUT_DELAY_MS);
-      this.client.sendKeyEvent(keysym, false);
-      await sleep(INPUT_DELAY_MS);
+    const client = await this.ensureConnected();
+    const chars = [...text];
+    for (let i = 0; i < chars.length; i++) {
+      const keysym = keysymForChar(chars[i]);
+      client.sendKey(keysym, true);
+      client.sendKey(keysym, false);
+      if ((i + 1) % TYPING_BATCH === 0) await sleep(TYPING_BATCH_GAP_MS);
     }
+    this.#inputDone();
   }
 }

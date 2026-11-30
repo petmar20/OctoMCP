@@ -27,6 +27,7 @@ Test machine
 ```
 
 - SSH handles sign-in and encryption. The VNC port is never open to the network.
+- OctoMCP has its own small VNC client. Over localhost it asks for uncompressed pixels, which is faster than decompressing, and it keeps a live copy of the screen, so a 1080p screenshot takes about a tenth of a second.
 - TightVNC runs as a service, so the agent sees the actual console, including the sign-in screen and anything your shell replacement draws.
 
 ## Set up the test machine
@@ -99,6 +100,8 @@ The installer prints both lines with your machine's name filled in.
 | `run_command` | Runs PowerShell or cmd as the SSH user and returns the output. |
 
 Coordinates are in screenshot pixels. OctoMCP scales them to the real screen.
+
+Every action tool takes `screenshot: true` to return a screenshot taken after the action, which saves the agent a separate call. Screenshots wait briefly for the screen to settle after input.
 
 `run_command` runs in the SSH session, not on the desktop, so a window it opens won't appear on screen. To open something the agent can see, use the GUI (for example `win+r`).
 

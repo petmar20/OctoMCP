@@ -21,7 +21,7 @@ The server's dependencies are in `server/node_modules`, each with its own licens
 
 | Package | License |
 | --- | --- |
-| @computernewb/nodejs-rfb | MIT |
 | @modelcontextprotocol/sdk | MIT |
+| des.js | MIT |
 | pngjs | MIT |
 | zod | MIT |

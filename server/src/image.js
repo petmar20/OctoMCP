@@ -53,6 +53,10 @@ export function downscaleRgba(source, sourceWidth, sourceHeight, targetWidth, ta
   return target;
 }
 
-export function encodePng(rgba, width, height) {
-  return PNG.sync.write({ width, height, data: rgba });
+/**
+ * Encodes 4-byte pixels as an RGB PNG; the fourth byte is ignored.
+ * One fixed row filter ("up") is much faster than pngjs trying all five, at about the same size.
+ */
+export function encodePng(pixels, width, height) {
+  return PNG.sync.write({ width, height, data: pixels }, { colorType: 2, inputHasAlpha: true, filterType: 2 });
 }
