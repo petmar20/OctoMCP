@@ -36,7 +36,8 @@ function Remove-OctoMcpKeys([string] $KeyFile) {
 Set-Location $env:TEMP
 
 Write-Step 'Running OctoMCP processes'
-# Agent sessions run node.exe from the install folder; the tray runs PowerShell with tray.ps1.
+# Agent sessions run node.exe and the app runs octomcp-app.exe from the install folder.
+# v0.3.0's tray ran PowerShell with tray.ps1.
 $trayScript = Join-Path $InstallDir 'tray.ps1'
 $running = Get-CimInstance Win32_Process | Where-Object {
     ($_.ExecutablePath -and $_.ExecutablePath.StartsWith("$InstallDir\", [StringComparison]::OrdinalIgnoreCase)) -or
@@ -65,8 +66,11 @@ foreach ($profileDir in Get-ChildItem -Directory (Split-Path $env:USERPROFILE -P
     Remove-OctoMcpKeys (Join-Path $profileDir.FullName '.ssh\authorized_keys')
 }
 
-Write-Step 'Tray icon'
-# Registered for whichever administrator installed OctoMCP; their registry is loaded while they're signed in.
+Write-Step 'OctoMCP app'
+Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'OctoMCP' -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'OctoMCP.lnk') -ErrorAction SilentlyContinue
+Write-Host 'Removed the Start Menu shortcut and tray startup entry.'
+# v0.3.0 registered its tray for one user; their registry is loaded while they're signed in.
 foreach ($userHive in Get-ChildItem 'Registry::HKEY_USERS') {
     $runKey = "Registry::$($userHive.Name)\Software\Microsoft\Windows\CurrentVersion\Run"
     if (Get-ItemProperty -Path $runKey -Name 'OctoMCP' -ErrorAction SilentlyContinue) {

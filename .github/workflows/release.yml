@@ -36,11 +36,18 @@ jobs:
           npm ci
           npm test
 
+      - name: Build the app
+        working-directory: app
+        run: |
+          cargo test --release
+          cargo build --release
+
       - name: Stage files
         run: |
           $stage = 'dist/OctoMCP'
           New-Item -ItemType Directory -Force "$stage/node", "$stage/tightvnc" | Out-Null
-          Copy-Item install.ps1, update.ps1, uninstall.ps1, tray.ps1, octomcp.cmd, assets/octomcp.ico, LICENSE, THIRD_PARTY_NOTICES.md $stage
+          Copy-Item install.ps1, update.ps1, uninstall.ps1, octomcp.cmd, assets/octomcp.ico, LICENSE, THIRD_PARTY_NOTICES.md $stage
+          Copy-Item app/target/release/octomcp-app.exe $stage
           Set-Content -Path "$stage/VERSION" -Value '${{ inputs.tag || github.ref_name }}' -NoNewline
           Copy-Item server -Destination $stage -Recurse
           Push-Location "$stage/server"

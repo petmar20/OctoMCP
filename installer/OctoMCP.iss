@@ -1,5 +1,5 @@
 ; OctoMCP setup wizard. The release build passes AppVersion and Payload (the unzipped release folder).
-; The wizard asks for the agent's key, runs install.ps1, and shows how to connect.
+; The wizard asks for the agent's key, runs install.ps1, and offers to open the OctoMCP app.
 
 #ifndef AppVersion
   #define AppVersion "dev"
@@ -36,8 +36,11 @@ SolidCompression=yes
 Source: "{#Payload}\*"; DestDir: "{tmp}\payload"; Flags: recursesubdirs createallsubdirs
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\tray.ps1"""; \
-  Description: "Show OctoMCP in the system tray"; Flags: postinstall nowait runhidden runasoriginaluser; Check: SetupSucceeded
+; The tray icon starts at every sign-in from now on; start it now too.
+Filename: "{app}\octomcp-app.exe"; Parameters: "--tray"; Flags: nowait runasoriginaluser; Check: SetupSucceeded
+; The window shows how to connect the agent.
+Filename: "{app}\octomcp-app.exe"; Description: "Open OctoMCP to connect the agent"; \
+  Flags: postinstall nowait runasoriginaluser; Check: SetupSucceeded
 
 [UninstallRun]
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\uninstall.ps1"""; \
@@ -48,7 +51,7 @@ var
   KeyPage: TWizardPage;
   KeyMemo: TNewMemo;
   AccountEdit: TNewEdit;
-  DetailsPage: TOutputMsgMemoWizardPage;
+  FailurePage: TOutputMsgMemoWizardPage;
   Succeeded: Boolean;
 
 function SetupSucceeded: Boolean;
@@ -127,9 +130,13 @@ begin
   AccountEdit.Width := ScaleX(220);
   AccountEdit.Text := GetUserNameString;
 
-  DetailsPage := CreateOutputMsgMemoPage(wpInstalling, 'Connect the agent',
-    'Run these on the computer the agent runs on.',
-    'You can see this again from the OctoMCP tray icon: How to connect.', '');
+  FailurePage := CreateOutputMsgMemoPage(wpInstalling, 'Setup didn''t finish',
+    'Fix the problem below, then run setup again.', '', '');
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = FailurePage.ID) and Succeeded;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -161,7 +168,7 @@ procedure RunInstallScript;
 var
   KeyFile, LogFile, Command: String;
   ResultCode: Integer;
-  Output, Details: AnsiString;
+  Output: AnsiString;
 begin
   KeyFile := ExpandConstant('{tmp}\agent.pub');
   LogFile := ExpandConstant('{tmp}\install.log');
@@ -177,17 +184,12 @@ begin
   Succeeded := Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "' + Command + '"', '',
     SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
 
-  if Succeeded and LoadStringFromFile(ExpandConstant('{commonappdata}\OctoMCP\connect.txt'), Details) then
-    DetailsPage.RichEditViewer.Lines.Text := String(Details)
-  else
+  if not Succeeded then
   begin
-    DetailsPage.Caption := 'Setup didn''t finish';
-    DetailsPage.Description := 'Fix the problem below, then run setup again.';
-    DetailsPage.SubCaptionLabel.Caption := '';
     if LoadStringFromFile(LogFile, Output) then
-      DetailsPage.RichEditViewer.Lines.Text := String(Output)
+      FailurePage.RichEditViewer.Lines.Text := String(Output)
     else
-      DetailsPage.RichEditViewer.Lines.Text := 'PowerShell couldn''t run the setup script.';
+      FailurePage.RichEditViewer.Lines.Text := 'PowerShell couldn''t run the setup script.';
   end;
 end;
 

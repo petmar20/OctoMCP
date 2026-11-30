@@ -32,6 +32,7 @@ $ConfigDir = Join-Path $env:ProgramData 'OctoMCP'
 $ConfigPath = Join-Path $ConfigDir 'config.json'
 $KeyComment = 'octomcp'
 $Version = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()
+$AppName = 'octomcp-app.exe'
 
 function Write-Step([string] $Message) {
     Write-Host ''
@@ -202,6 +203,18 @@ function Protect-InstallDir {
         /grant:r '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
 }
 
+# The app is usually running (its tray icon), which locks its file. Windows still allows renaming
+# a running program, so the old one is moved aside and removed on the next update.
+function Install-AppProgram {
+    $target = Join-Path $InstallDir $AppName
+    $old = Join-Path $InstallDir 'octomcp-app.old.exe'
+    Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $target) {
+        Move-Item -LiteralPath $target -Destination $old -Force
+    }
+    Copy-ReleaseItem $AppName $InstallDir
+}
+
 # Each version gets its own folder, and the "current" file picks one. Sessions that are already
 # running keep their files, and new sessions start the new version.
 function Install-OctoMcpFiles {
@@ -226,9 +239,10 @@ function Install-OctoMcpFiles {
         Rename-Item -LiteralPath $partialDir -NewName $Version
     }
 
-    foreach ($item in 'octomcp.cmd', 'update.ps1', 'uninstall.ps1', 'tray.ps1', 'octomcp.ico') {
+    foreach ($item in 'octomcp.cmd', 'update.ps1', 'uninstall.ps1', 'octomcp.ico') {
         Copy-ReleaseItem $item $InstallDir
     }
+    Install-AppProgram
     Get-ChildItem -LiteralPath $InstallDir -File | Unblock-File
 
     $currentPath = Join-Path $InstallDir 'current'
@@ -252,22 +266,37 @@ function Install-OctoMcpFiles {
     }
 }
 
-function Register-Tray {
-    Write-Step 'Tray icon'
-    # For this administrator only: the tray menu opens PowerShell, which a locked-down test account must not get.
-    $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-    $script = Join-Path $InstallDir 'tray.ps1'
-    $command = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`""
-    Set-ItemProperty -Path $runKey -Name 'OctoMCP' -Value $command
+# The app's tray icon starts for everyone who signs in, and its window is in everyone's Start Menu.
+function Register-App {
+    Write-Step 'OctoMCP app'
+    $app = Join-Path $InstallDir $AppName
+    Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'OctoMCP' -Value "`"$app`" --tray"
 
-    # v0.2.0 used a Start Menu shortcut instead.
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'OctoMCP.lnk'))
+    $shortcut.TargetPath = $app
+    $shortcut.Description = 'OctoMCP status, connection details and agent activity'
+    $shortcut.Save()
+
+    # Earlier versions: v0.2.0's update shortcut, and v0.3.0's tray script, which started for one user.
     Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Programs')) 'Update OctoMCP.lnk') -ErrorAction SilentlyContinue
-    Write-Host "The OctoMCP tray icon starts when $env:USERNAME signs in."
+    Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'OctoMCP' -ErrorAction SilentlyContinue
+    $oldTray = Join-Path $InstallDir 'tray.ps1'
+    Get-CimInstance Win32_Process |
+        Where-Object { $_.CommandLine -and $_.CommandLine.Contains($oldTray) } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Remove-Item -LiteralPath $oldTray -ErrorAction SilentlyContinue
+
+    Write-Host 'Added OctoMCP to the Start Menu. Its tray icon starts when anyone signs in.'
 }
 
 function Write-OctoMcpConfig([string] $VncPassword, [string] $UserName) {
     Write-Step 'OctoMCP settings'
     New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
+
+    # Everyone can read this folder: the OctoMCP app shows the agent's account and activity to whoever is signed in.
+    & icacls.exe $ConfigDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' /grant:r '*S-1-5-32-544:(OI)(CI)F' `
+        /grant:r '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
 
     $config = [ordered]@{
         vncHost     = '127.0.0.1'
@@ -276,48 +305,24 @@ function Write-OctoMcpConfig([string] $VncPassword, [string] $UserName) {
     }
     # Written without a byte order mark, which Node's JSON parser rejects.
     [System.IO.File]::WriteAllText($ConfigPath, ($config | ConvertTo-Json))
+    # The VNC password is for the agent's account and administrators only.
+    & icacls.exe $ConfigPath /inheritance:r /grant:r '*S-1-5-18:F' /grant:r '*S-1-5-32-544:F' /grant:r "${UserName}:R" | Out-Null
 
-    & icacls.exe $ConfigDir /inheritance:r /grant '*S-1-5-18:(OI)(CI)F' /grant '*S-1-5-32-544:(OI)(CI)F' `
-        /grant "${UserName}:(OI)(CI)R" | Out-Null
-    Write-Host "Saved to $ConfigPath (readable by $UserName and administrators)."
+    $agent = [ordered]@{ agentUser = $UserName }
+    [System.IO.File]::WriteAllText((Join-Path $ConfigDir 'agent.json'), ($agent | ConvertTo-Json))
+
+    # The MCP server, running as the agent's account, logs what the agent does here.
+    $activityDir = Join-Path $ConfigDir 'activity'
+    New-Item -ItemType Directory -Force -Path $activityDir | Out-Null
+    & icacls.exe $activityDir /grant "${UserName}:(OI)(CI)M" | Out-Null
+    Write-Host "Saved to $ConfigDir."
 }
 
-# Saved to connect.txt, which the setup wizard shows on its last page.
-function Write-ConnectionDetails([string] $UserName) {
-    # Only adapters with a default gateway, which leaves out virtual ones like WSL and VirtualBox.
-    $addresses = Get-NetIPConfiguration |
-        Where-Object { $_.IPv4DefaultGateway } |
-        ForEach-Object { $_.IPv4Address.IPAddress }
-    $hostName = $env:COMPUTERNAME
-    $target = "$UserName@$hostName"
-    $sshArgs = @('-T', '-o', 'BatchMode=yes', $target, (Join-Path $InstallDir 'octomcp.cmd'))
-    $json = [ordered]@{ command = 'ssh'; args = $sshArgs } | ConvertTo-Json -Compress
-
-    $lines = @(
-        "Computer: $hostName ($($addresses -join ', '))"
-        "Account: $UserName"
-        ''
-        "1. On the agent's computer, connect once to accept this computer's key:"
-        ''
-        "   ssh $target exit"
-        ''
-        '2. Add OctoMCP to Claude Code:'
-        ''
-        "   claude mcp add octomcp -- ssh $($sshArgs -join ' ')"
-        ''
-        'For other MCP clients, add this stdio server:'
-        ''
-        "   $json"
-        ''
-        "If the agent's computer can't find $hostName, use one of the addresses above instead."
-    )
-    $text = $lines -join "`r`n"
-    [System.IO.File]::WriteAllText((Join-Path $ConfigDir 'connect.txt'), $text)
-
+function Show-ConnectionDetails {
     Write-Host ''
     Write-Host 'OctoMCP is ready.' -ForegroundColor Green
     Write-Host ''
-    Write-Host $text
+    & (Join-Path $InstallDir $AppName) --connection | Out-String | Write-Host
 }
 
 # The setup wizard registers OctoMCP in Settings > Apps; keep its version current after updates.
@@ -335,7 +340,7 @@ if ($InstallDir -match '\s') {
 if ($FilesOnly) {
     Install-OctoMcpFiles
     Update-AppsEntry
-    Register-Tray
+    Register-App
     return
 }
 
@@ -349,5 +354,5 @@ Add-AuthorizedKey $keyLine $User
 $vncPassword = Install-TightVnc
 Install-OctoMcpFiles
 Write-OctoMcpConfig $vncPassword $User
-Register-Tray
-Write-ConnectionDetails $User
+Register-App
+Show-ConnectionDetails

@@ -6,9 +6,11 @@ import { z } from "zod";
 import { loadConfig } from "./config.js";
 import { VncSession } from "./vnc.js";
 import { runCommand } from "./command.js";
+import { createActivityLog } from "./activity.js";
 
 const config = loadConfig();
 const vnc = new VncSession(config);
+const activity = createActivityLog();
 
 // The release build writes VERSION next to the server folder.
 function readVersion() {
@@ -46,18 +48,50 @@ async function actionResult(message, withScreenshot) {
   return { content };
 }
 
-// Turns thrown errors into tool errors the agent can read, instead of protocol failures.
-function tool(handler) {
-  return async (args) => {
-    try {
-      return await handler(args);
-    } catch (error) {
-      return { isError: true, content: [{ type: "text", text: error.message }] };
-    }
-  };
+// What the OctoMCP window's activity list shows for each call.
+function describeCall(name, args) {
+  switch (name) {
+    case "click":
+      return `${args.button}${args.double ? " double" : ""} click at ${args.x},${args.y}`;
+    case "move_mouse":
+      return `to ${args.x},${args.y}`;
+    case "drag":
+      return `${args.fromX},${args.fromY} to ${args.toX},${args.toY}`;
+    case "scroll":
+      return `${args.direction} ${args.amount} at ${args.x},${args.y}`;
+    case "type_text":
+      return args.text;
+    case "press_keys":
+      return args.keys;
+    case "run_command":
+      return args.command;
+    default:
+      return "";
+  }
 }
 
-server.registerTool(
+function oneLine(text, maxLength = 160) {
+  const flat = String(text).replace(/\s+/g, " ").trim();
+  return flat.length > maxLength ? `${flat.slice(0, maxLength - 1)}…` : flat;
+}
+
+// Logs each call, and turns thrown errors into tool errors the agent can read instead of protocol failures.
+function registerTool(name, definition, handler) {
+  server.registerTool(name, definition, async (args) => {
+    const id = activity.start(name, oneLine(describeCall(name, args)));
+    try {
+      const result = await handler(args);
+      const firstText = result.content.find((item) => item.type === "text")?.text ?? "";
+      activity.end(id, !result.isError, result.isError ? oneLine(firstText) : "");
+      return result;
+    } catch (error) {
+      activity.end(id, false, oneLine(error.message));
+      return { isError: true, content: [{ type: "text", text: error.message }] };
+    }
+  });
+}
+
+registerTool(
   "screenshot",
   {
     title: "Screenshot",
@@ -67,10 +101,10 @@ server.registerTool(
     },
     annotations: { readOnlyHint: true },
   },
-  tool(async ({ delayMs }) => ({ content: await screenshotContent(delayMs) })),
+  async ({ delayMs }) => ({ content: await screenshotContent(delayMs) }),
 );
 
-server.registerTool(
+registerTool(
   "click",
   {
     title: "Click",
@@ -83,26 +117,26 @@ server.registerTool(
       screenshot: screenshotOption,
     },
   },
-  tool(async ({ x, y, button, double, screenshot }) => {
+  async ({ x, y, button, double, screenshot }) => {
     await vnc.click(x, y, button, double);
     return actionResult(`Clicked ${button}${double ? " (double)" : ""} at ${x},${y}.`, screenshot);
-  }),
+  },
 );
 
-server.registerTool(
+registerTool(
   "move_mouse",
   {
     title: "Move mouse",
     description: `Move the pointer without clicking, for hover menus and tooltips. ${COORDINATE_NOTE}`,
     inputSchema: { x: z.number(), y: z.number(), screenshot: screenshotOption },
   },
-  tool(async ({ x, y, screenshot }) => {
+  async ({ x, y, screenshot }) => {
     await vnc.moveMouse(x, y);
     return actionResult(`Pointer at ${x},${y}.`, screenshot);
-  }),
+  },
 );
 
-server.registerTool(
+registerTool(
   "drag",
   {
     title: "Drag",
@@ -115,13 +149,13 @@ server.registerTool(
       screenshot: screenshotOption,
     },
   },
-  tool(async ({ fromX, fromY, toX, toY, screenshot }) => {
+  async ({ fromX, fromY, toX, toY, screenshot }) => {
     await vnc.drag(fromX, fromY, toX, toY);
     return actionResult(`Dragged from ${fromX},${fromY} to ${toX},${toY}.`, screenshot);
-  }),
+  },
 );
 
-server.registerTool(
+registerTool(
   "scroll",
   {
     title: "Scroll",
@@ -134,26 +168,26 @@ server.registerTool(
       screenshot: screenshotOption,
     },
   },
-  tool(async ({ x, y, direction, amount, screenshot }) => {
+  async ({ x, y, direction, amount, screenshot }) => {
     await vnc.scroll(x, y, direction, amount);
     return actionResult(`Scrolled ${direction} ${amount} at ${x},${y}.`, screenshot);
-  }),
+  },
 );
 
-server.registerTool(
+registerTool(
   "type_text",
   {
     title: "Type text",
     description: "Type text with the keyboard. A newline presses Enter.",
     inputSchema: { text: z.string().min(1), screenshot: screenshotOption },
   },
-  tool(async ({ text, screenshot }) => {
+  async ({ text, screenshot }) => {
     await vnc.typeText(text);
     return actionResult(`Typed ${[...text].length} characters.`, screenshot);
-  }),
+  },
 );
 
-server.registerTool(
+registerTool(
   "press_keys",
   {
     title: "Press keys",
@@ -161,13 +195,13 @@ server.registerTool(
       'Press a key or a combination, joined with "+". Examples: "enter", "alt+f4", "ctrl+alt+delete", "win+r", "ctrl+shift+esc".',
     inputSchema: { keys: z.string().min(1), screenshot: screenshotOption },
   },
-  tool(async ({ keys, screenshot }) => {
+  async ({ keys, screenshot }) => {
     await vnc.pressKeys(keys);
     return actionResult(`Pressed ${keys}.`, screenshot);
-  }),
+  },
 );
 
-server.registerTool(
+registerTool(
   "run_command",
   {
     title: "Run command",
@@ -180,13 +214,13 @@ server.registerTool(
     },
     annotations: { destructiveHint: true },
   },
-  tool(async ({ command, shell, timeoutSeconds }) => {
+  async ({ command, shell, timeoutSeconds }) => {
     const result = await runCommand(command, shell, timeoutSeconds);
     const lines = [`Exit code: ${result.exitCode}${result.timedOut ? ` (stopped after ${timeoutSeconds}s)` : ""}`];
     if (result.stdout) lines.push(`stdout:\n${result.stdout}`);
     if (result.stderr) lines.push(`stderr:\n${result.stderr}`);
     return { isError: result.exitCode !== 0, content: [{ type: "text", text: lines.join("\n\n") }] };
-  }),
+  },
 );
 
 await server.connect(new StdioServerTransport());

@@ -18,10 +18,13 @@ jobs:
         run: |
           npm ci
           npm test
+      - name: App tests
+        working-directory: app
+        run: cargo test
       - name: Check PowerShell scripts parse
         shell: pwsh
         run: |
-          foreach ($file in 'install.ps1', 'update.ps1', 'uninstall.ps1', 'tray.ps1', 'get.ps1', 'assets/make-icon.ps1') {
+          foreach ($file in 'install.ps1', 'update.ps1', 'uninstall.ps1', 'get.ps1', 'assets/make-icon.ps1') {
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$null, [ref]$errors) | Out-Null
             if ($errors) { $errors | ForEach-Object { Write-Error "${file}: $_" }; exit 1 }
@@ -31,7 +34,22 @@ jobs:
         run: |
           # A stand-in payload: the wizard only needs files to pack.
           New-Item -ItemType Directory -Force dist/OctoMCP | Out-Null
-          Copy-Item install.ps1, tray.ps1 dist/OctoMCP
+          Copy-Item install.ps1 dist/OctoMCP
           choco install innosetup -y --no-progress | Out-Null
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=test "/DPayload=$pwd\dist\OctoMCP" "/O$pwd\dist" installer\OctoMCP.iss
           if ($LASTEXITCODE -ne 0) { throw 'The setup wizard failed to compile.' }
+
+  # The app is meant to build everywhere, even though only Windows is checked at runtime for now.
+  app-other-systems:
+    strategy:
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux libraries for the window
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libgtk-3-dev
+      - name: App tests
+        working-directory: app
+        run: cargo test

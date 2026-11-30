@@ -54,9 +54,9 @@ It then installs:
 - OpenSSH Server, started automatically, with port 22 open.
 - TightVNC Server as a service, reachable from the test machine only, with a random password.
 - OctoMCP in `C:\OctoMCP` (only administrators can change it), with its settings in `C:\ProgramData\OctoMCP`.
-- The OctoMCP tray icon, for you only.
+- The OctoMCP app, in the Start Menu and the tray, for everyone who signs in.
 
-Its last page shows how to connect, with this machine's name and addresses filled in.
+When setup finishes, open OctoMCP to see how to connect.
 
 To script the setup instead, run this in an administrator PowerShell:
 
@@ -66,7 +66,7 @@ To script the setup instead, run this in an administrator PowerShell:
 
 ## Connect the agent
 
-The setup's last page, and **How to connect** in the tray menu, show these with your details filled in.
+The OctoMCP app shows these with your details filled in, each with a Copy button.
 
 **1. Connect once by hand** to accept the test machine's host key:
 
@@ -114,6 +114,16 @@ Every action tool takes `screenshot: true` to return a screenshot taken after th
 
 `run_command` runs in the SSH session, not on the desktop, so a window it opens won't appear on screen. To open something the agent can see, use the GUI (for example `win+r`).
 
+## The OctoMCP app
+
+**OctoMCP** in the Start Menu, or a double-click on its tray icon, opens a window with:
+
+- **Status:** whether OpenSSH Server and TightVNC are running, and the installed version, with updates.
+- **Connect the agent:** the commands for the agent's computer, each with a Copy button. Pick the computer name or an IP address to connect with.
+- **Agent activity:** each action the agent takes, live: clicks, typing, key presses, screenshots and commands, with how long they took and whether they failed.
+
+The activity comes from `C:\ProgramData\OctoMCP\activity\activity.jsonl`, which the MCP server writes. The app is written in Rust with [egui](https://github.com/emilk/egui) and builds on Windows, macOS and Linux. For now it only checks the services on Windows, and the tray icon isn't available on Linux.
+
 ## Settings
 
 `C:\ProgramData\OctoMCP\config.json` on the test machine:
@@ -136,9 +146,7 @@ OctoMCP gives whoever holds the SSH key full control of the test machine's scree
 
 ## Update
 
-On the test machine, right-click the OctoMCP tray icon and choose **Check for updates**. It asks before updating, and asks for administrator rights only to install. The tray also checks twice a day and shows a notification when a new release is out.
-
-The tray icon starts only for the administrator who ran the setup. A locked-down test account doesn't get it, since its menu opens PowerShell and Notepad.
+Open OctoMCP on the test machine. When a new release is out, it shows **Update to** next to the version. Updating asks for administrator rights. The tray icon also checks twice a day, and offers the update in its menu.
 
 From an administrator PowerShell instead:
 
@@ -154,7 +162,7 @@ Each version is kept in its own folder under `C:\OctoMCP\versions`, so an agent 
 
 On the test machine, uninstall **OctoMCP** in Settings > Apps, or run `C:\OctoMCP\uninstall.ps1` in an administrator PowerShell.
 
-This removes TightVNC, OctoMCP, its settings, the tray icon and the SSH keys it added. Add `-RemoveOpenSsh` to also remove OpenSSH Server.
+This removes TightVNC, OctoMCP, its settings, the app and the SSH keys it added. Add `-RemoveOpenSsh` to also remove OpenSSH Server.
 
 ## Develop
 
@@ -166,7 +174,19 @@ npm test
 
 Point the server at any VNC server with `VNC_HOST`, `VNC_PORT` and `VNC_PASSWORD`, then run `node src/index.js`.
 
-Pushing a `v*` tag builds the release zip: the server with its dependencies, Node.js, and the signed TightVNC installer.
+The app:
+
+```powershell
+cd app
+cargo test
+cargo run                # the window
+cargo run -- --tray      # the tray icon
+cargo run -- --connection
+```
+
+Set `OCTOMCP_ACTIVITY_LOG` to read a different activity log.
+
+Pushing a `v*` tag builds the release: the setup wizard and a zip with the server and its dependencies, Node.js, the app, and the signed TightVNC installer.
 
 ## License
 
