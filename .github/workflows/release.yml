@@ -51,7 +51,7 @@ jobs:
         run: |
           $base = "https://nodejs.org/dist/v$env:NODE_VERSION"
           Invoke-WebRequest "$base/win-x64/node.exe" -OutFile dist/OctoMCP/node/node.exe
-          Invoke-WebRequest "$base/LICENSE" -OutFile dist/OctoMCP/node/LICENSE
+          Invoke-WebRequest "https://raw.githubusercontent.com/nodejs/node/v$env:NODE_VERSION/LICENSE" -OutFile dist/OctoMCP/node/LICENSE
           $sums = (Invoke-WebRequest "$base/SHASUMS256.txt").Content -split "`n"
           $expected = ($sums | Where-Object { $_ -match ' win-x64/node\.exe$' }) -split '\s+' | Select-Object -First 1
           $actual = (Get-FileHash dist/OctoMCP/node/node.exe -Algorithm SHA256).Hash
