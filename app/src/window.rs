@@ -54,12 +54,29 @@ pub fn run() -> eframe::Result {
             .with_inner_size([820.0, 780.0])
             .with_min_inner_size([640.0, 520.0])
             .with_icon(egui::IconData { rgba: icon.pixels, width: icon.width, height: icon.height }),
+        wgpu_options: graphics(),
         ..Default::default()
     };
     eframe::run_native("OctoMCP", options, Box::new(|cc| Ok(Box::new(Window::new(&cc.egui_ctx)))))
 }
 
+/// On Windows, DirectX 12 only: it falls back to Windows' software renderer, so the window also
+/// draws in virtual machines whose OpenGL or Vulkan drivers don't work.
+#[cfg(windows)]
+fn graphics() -> eframe::egui_wgpu::WgpuConfiguration {
+    use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
+    let mut setup = WgpuSetupCreateNew::without_display_handle();
+    setup.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
+    WgpuConfiguration { wgpu_setup: WgpuSetup::CreateNew(setup), ..Default::default() }
+}
+
+#[cfg(not(windows))]
+fn graphics() -> eframe::egui_wgpu::WgpuConfiguration {
+    Default::default()
+}
+
 struct Window {
+    drawn: bool,
     logo: egui::TextureHandle,
     hosts: Vec<String>,
     host: usize,
@@ -85,12 +102,15 @@ impl Window {
         // A later launch brings this window to the front.
         let show_ctx = ctx.clone();
         crate::instance::listen("window", move || {
+            log::info!("Asked to show the window");
+            show_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             show_ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             show_ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             show_ctx.request_repaint();
         });
 
         let window = Self {
+            drawn: false,
             logo,
             hosts: connection::hosts(),
             host: 0,
@@ -274,6 +294,10 @@ impl Window {
 
 impl eframe::App for Window {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if !self.drawn {
+            log::info!("Drawing the window");
+            self.drawn = true;
+        }
         self.activity.poll();
         ui.ctx().request_repaint_after(Duration::from_secs(1));
 

@@ -70,8 +70,10 @@ foreach ($profileDir in Get-ChildItem -Directory (Split-Path $env:USERPROFILE -P
 
 Write-Step 'OctoMCP app'
 Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'OctoMCP' -ErrorAction SilentlyContinue
-Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'OctoMCP.lnk') -ErrorAction SilentlyContinue
-Write-Host 'Removed the Start Menu shortcut and tray startup entry.'
+foreach ($folder in 'CommonPrograms', 'CommonDesktopDirectory') {
+    Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath($folder)) 'OctoMCP.lnk') -ErrorAction SilentlyContinue
+}
+Write-Host 'Removed the shortcuts and tray startup entry.'
 # v0.3.0 registered its tray for one user; their registry is loaded while they're signed in.
 foreach ($userHive in Get-ChildItem 'Registry::HKEY_USERS') {
     $runKey = "Registry::$($userHive.Name)\Software\Microsoft\Windows\CurrentVersion\Run"

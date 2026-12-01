@@ -54,7 +54,7 @@ It then installs:
 - OpenSSH Server, started automatically, with port 22 open. Setup includes Microsoft's [Win32-OpenSSH](https://github.com/PowerShell/Win32-OpenSSH) installer, so it doesn't need Windows Update. If OpenSSH Server is already installed, setup uses that.
 - TightVNC Server as a service, reachable from the test machine only, with a random password.
 - OctoMCP in `C:\OctoMCP` (only administrators can change it), with its settings in `C:\ProgramData\OctoMCP`.
-- The OctoMCP app, in the Start Menu and the tray, for everyone who signs in.
+- The OctoMCP app, on the desktop, in the Start Menu and in the tray, for everyone who signs in.
 
 When setup finishes, open OctoMCP to see how to connect.
 
@@ -116,7 +116,7 @@ Every action tool takes `screenshot: true` to return a screenshot taken after th
 
 ## The OctoMCP app
 
-**OctoMCP** in the Start Menu, or a double-click on its tray icon, opens a window with:
+**OctoMCP** on the desktop or in the Start Menu, or a double-click on its tray icon, opens a window with:
 
 - **Status:** whether OpenSSH Server and TightVNC are running, and the installed version, with updates.
 - **Connect the agent:** the commands for the agent's computer, each with a Copy button. Pick the computer name or an IP address to connect with.

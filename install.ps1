@@ -279,17 +279,19 @@ function Install-OctoMcpFiles {
     }
 }
 
-# The app's tray icon starts for everyone who signs in, and its window is in everyone's Start Menu.
+# The app's tray icon starts for everyone who signs in, and its window is in everyone's Start Menu and desktop.
 function Register-App {
     Write-Step 'OctoMCP app'
     $app = Join-Path $InstallDir $AppName
     Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'OctoMCP' -Value "`"$app`" --tray"
 
     $shell = New-Object -ComObject WScript.Shell
-    $shortcut = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'OctoMCP.lnk'))
-    $shortcut.TargetPath = $app
-    $shortcut.Description = 'OctoMCP status, connection details and agent activity'
-    $shortcut.Save()
+    foreach ($folder in 'CommonPrograms', 'CommonDesktopDirectory') {
+        $shortcut = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath($folder)) 'OctoMCP.lnk'))
+        $shortcut.TargetPath = $app
+        $shortcut.Description = 'OctoMCP status, connection details and agent activity'
+        $shortcut.Save()
+    }
 
     # Earlier versions: v0.2.0's update shortcut, and v0.3.0's tray script, which started for one user.
     Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Programs')) 'Update OctoMCP.lnk') -ErrorAction SilentlyContinue
@@ -300,7 +302,7 @@ function Register-App {
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $oldTray -ErrorAction SilentlyContinue
 
-    Write-Host 'Added OctoMCP to the Start Menu. Its tray icon starts when anyone signs in.'
+    Write-Host 'Added OctoMCP to the Start Menu and desktop. Its tray icon starts when anyone signs in.'
 }
 
 function Write-OctoMcpConfig([string] $VncPassword, [string] $UserName) {
