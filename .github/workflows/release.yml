@@ -14,6 +14,7 @@ permissions:
 
 env:
   NODE_VERSION: "24.12.0"
+  OPENSSH_TAG: "10.4.0.0p1-Preview"
 
 jobs:
   release:
@@ -78,6 +79,20 @@ jobs:
           if ($signature.Status -ne 'Valid') { throw "TightVNC signature is $($signature.Status)" }
           Write-Host "Signed by: $($signature.SignerCertificate.Subject)"
           if ($signature.SignerCertificate.Subject -notmatch 'GlavSoft') { throw 'TightVNC is not signed by GlavSoft.' }
+
+      - name: Download OpenSSH
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force dist/OctoMCP/openssh | Out-Null
+          gh release download $env:OPENSSH_TAG --repo PowerShell/Win32-OpenSSH --pattern 'OpenSSH-Win64-v*.msi' --dir dist/OctoMCP/openssh
+          Invoke-WebRequest "https://raw.githubusercontent.com/PowerShell/openssh-portable/latestw_all/LICENCE" -OutFile dist/OctoMCP/openssh/LICENCE
+          $msi = Get-ChildItem dist/OctoMCP/openssh/*.msi | Select-Object -First 1
+          if (-not $msi) { throw 'No 64-bit OpenSSH MSI in the release.' }
+          $signature = Get-AuthenticodeSignature $msi.FullName
+          if ($signature.Status -ne 'Valid') { throw "OpenSSH signature is $($signature.Status)" }
+          Write-Host "Signed by: $($signature.SignerCertificate.Subject)"
+          if ($signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { throw 'OpenSSH is not signed by Microsoft.' }
 
       - name: Zip
         run: |

@@ -53,7 +53,9 @@ $tightVnc = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Un
     Where-Object { $_.DisplayName -like 'TightVNC*' } |
     Select-Object -First 1
 if ($tightVnc) {
-    $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/x', $tightVnc.PSChildName, '/quiet', '/norestart' -Wait -PassThru
+    $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/x', $tightVnc.PSChildName, '/quiet', '/norestart' -PassThru
+    $null = $process.Handle
+    $process.WaitForExit()
     Write-Host "Uninstalled (exit code $($process.ExitCode))."
 }
 else {
@@ -98,10 +100,22 @@ foreach ($path in $InstallDir, (Join-Path $env:ProgramData 'OctoMCP')) {
 if ($RemoveOpenSsh) {
     Write-Step 'OpenSSH Server'
     Stop-Service -Name sshd -ErrorAction SilentlyContinue
-    $capability = Get-WindowsCapability -Online | Where-Object { $_.Name -like 'OpenSSH.Server*' } | Select-Object -First 1
-    if ($capability -and $capability.State -eq 'Installed') {
-        Remove-WindowsCapability -Online -Name $capability.Name | Out-Null
-        Write-Host 'Uninstalled.'
+    # Setup installs Microsoft's OpenSSH MSI. Older versions used the Windows optional feature.
+    $openSsh = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+        Where-Object { $_.DisplayName -like 'OpenSSH*' } |
+        Select-Object -First 1
+    if ($openSsh) {
+        $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/x', $openSsh.PSChildName, '/quiet', '/norestart' -PassThru
+        $null = $process.Handle
+        $process.WaitForExit()
+        Write-Host "Uninstalled (exit code $($process.ExitCode))."
+    }
+    else {
+        $capability = Get-WindowsCapability -Online | Where-Object { $_.Name -like 'OpenSSH.Server*' } | Select-Object -First 1
+        if ($capability -and $capability.State -eq 'Installed') {
+            Remove-WindowsCapability -Online -Name $capability.Name | Out-Null
+            Write-Host 'Uninstalled.'
+        }
     }
 }
 

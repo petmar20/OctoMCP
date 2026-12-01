@@ -75,12 +75,38 @@ function Test-IsAdministrator([string] $UserName) {
     return $false
 }
 
+function Get-BundledMsi([string] $Folder, [string] $Name, [string] $Signer) {
+    $msi = Get-ChildItem -Path (Join-Path $PSScriptRoot $Folder) -Filter '*.msi' -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if (-not $msi) {
+        throw "The $Name installer is missing. Download the OctoMCP release zip, which includes it."
+    }
+    $signature = Get-AuthenticodeSignature -FilePath $msi.FullName
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch $Signer) {
+        throw "The $Name installer's signature isn't valid ($($signature.Status)). Download the release again."
+    }
+    return $msi
+}
+
+# Waits for msiexec only. Start-Process -Wait would also wait for anything it leaves running.
+function Invoke-Msiexec([string[]] $Arguments, [string] $Name) {
+    $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList $Arguments -PassThru
+    $null = $process.Handle
+    $process.WaitForExit()
+    if ($process.ExitCode -ne 0 -and $process.ExitCode -ne 3010) {
+        throw "$Name setup failed with exit code $($process.ExitCode)."
+    }
+}
+
 function Install-OpenSshServer {
     Write-Step 'OpenSSH Server'
-    $capability = Get-WindowsCapability -Online | Where-Object { $_.Name -like 'OpenSSH.Server*' } | Select-Object -First 1
-    if ($capability -and $capability.State -ne 'Installed') {
-        Write-Host 'Installing (this can take a few minutes)...'
-        Add-WindowsCapability -Online -Name $capability.Name | Out-Null
+    if (Get-Service -Name sshd -ErrorAction SilentlyContinue) {
+        Write-Host 'Already installed.'
+    }
+    else {
+        $msi = Get-BundledMsi 'openssh' 'OpenSSH' 'Microsoft Corporation'
+        Write-Host "Installing $($msi.Name)..."
+        Invoke-Msiexec @('/i', "`"$($msi.FullName)`"", 'ADDLOCAL=Server', '/quiet', '/norestart') 'OpenSSH'
     }
 
     Set-Service -Name sshd -StartupType Automatic
@@ -153,17 +179,7 @@ function Install-TightVnc {
         throw 'TightVNC is already installed. Uninstall it in Settings > Apps, then run this installer again.'
     }
 
-    $msi = Get-ChildItem -Path (Join-Path $PSScriptRoot 'tightvnc') -Filter '*.msi' -ErrorAction SilentlyContinue |
-        Select-Object -First 1
-    if (-not $msi) {
-        throw "The TightVNC installer is missing. Download the OctoMCP release zip, which includes it."
-    }
-
-    $signature = Get-AuthenticodeSignature -FilePath $msi.FullName
-    if ($signature.Status -ne 'Valid') {
-        throw "The TightVNC installer's signature isn't valid ($($signature.Status)). Download the release again."
-    }
-
+    $msi = Get-BundledMsi 'tightvnc' 'TightVNC' 'GlavSoft'
     $vncPassword = New-RandomPassword 8
     $controlPassword = New-RandomPassword 8
     $arguments = @(
@@ -181,10 +197,7 @@ function Install-TightVnc {
         'SET_ACCEPTHTTPCONNECTIONS=1', 'VALUE_OF_ACCEPTHTTPCONNECTIONS=0'
     )
 
-    $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList $arguments -Wait -PassThru
-    if ($process.ExitCode -ne 0 -and $process.ExitCode -ne 3010) {
-        throw "TightVNC setup failed with exit code $($process.ExitCode)."
-    }
+    Invoke-Msiexec $arguments 'TightVNC'
     Write-Host 'TightVNC is running as a service, reachable from this machine only.'
     return $vncPassword
 }

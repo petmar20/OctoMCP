@@ -32,7 +32,7 @@ Test machine
 
 ## Set up the test machine
 
-You need Windows 10 or 11 (or Server 2019+) and internet access for the OpenSSH install.
+You need Windows 10 or 11 (or Server 2019+).
 
 **1. On the computer the agent runs on, show your SSH public key:**
 
@@ -51,7 +51,7 @@ The wizard asks for:
 
 It then installs:
 
-- OpenSSH Server, started automatically, with port 22 open.
+- OpenSSH Server, started automatically, with port 22 open. Setup includes Microsoft's [Win32-OpenSSH](https://github.com/PowerShell/Win32-OpenSSH) installer, so it doesn't need Windows Update. If OpenSSH Server is already installed, setup uses that.
 - TightVNC Server as a service, reachable from the test machine only, with a random password.
 - OctoMCP in `C:\OctoMCP` (only administrators can change it), with its settings in `C:\ProgramData\OctoMCP`.
 - The OctoMCP app, in the Start Menu and the tray, for everyone who signs in.
@@ -186,8 +186,8 @@ cargo run -- --connection
 
 Set `OCTOMCP_ACTIVITY_LOG` to read a different activity log.
 
-Pushing a `v*` tag builds the release: the setup wizard and a zip with the server and its dependencies, Node.js, the app, and the signed TightVNC installer.
+Pushing a `v*` tag builds the release: the setup wizard and a zip with the server and its dependencies, Node.js, the app, and the signed TightVNC and OpenSSH installers.
 
 ## License
 
-OctoMCP is MIT licensed. The release zip bundles TightVNC (GPL v2) and Node.js unchanged; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+OctoMCP is MIT licensed. The release zip bundles TightVNC (GPL v2), Win32-OpenSSH and Node.js unchanged; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
