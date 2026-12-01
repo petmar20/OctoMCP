@@ -30,6 +30,8 @@ Test machine
 - OctoMCP has its own small VNC client. Over localhost it asks for uncompressed pixels, which is faster than decompressing, and it keeps a live copy of the screen, so a 1080p screenshot takes about a tenth of a second.
 - TightVNC runs as a service, so the agent sees the actual console, including the sign-in screen and anything your shell replacement draws.
 
+The server starts fresh for each SSH connection and exits when it ends. Because OpenSSH and TightVNC are Windows services that start automatically, the machine takes a new connection after a reboot with no one signed in, and nothing has to launch at logon. The app and its tray icon are only the local window for status, connection details and updates; the agent doesn't need them. The server also tells the agent all of this when it connects.
+
 ## Set up the test machine
 
 You need Windows 10 or 11 (or Server 2019+).
