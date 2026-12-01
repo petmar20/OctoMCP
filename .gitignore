@@ -1,5 +1,6 @@
 node_modules/
 app/target/
+connect/target/
 dist/
 *.zip
 *.msi

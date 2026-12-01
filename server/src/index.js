@@ -25,9 +25,10 @@ const INSTRUCTIONS = `OctoMCP drives a Windows test machine so you can see its s
 
 How this connection works, so you don't have to guess:
 
-- This server was started by the incoming SSH connection (sshd ran octomcp.cmd for you). It is not a background service and not the OctoMCP tray app. It lives only for this connection and exits when it ends.
-- It survives reboots. OpenSSH Server and TightVNC both run as Windows services set to start automatically, so after a reboot the machine accepts a new SSH connection and shows its screen with no one signed in. Nothing needs to launch at logon, and the desktop shell (Explorer or a kiosk shell) does not matter.
-- If the machine reboots or the network drops, this connection ends and the server process is gone. Reconnecting the MCP server (a new session) starts a fresh one over SSH. You cannot revive a dropped connection by running a command inside this one, and you do not need to: just reconnect. There is no tray app or Run key to repair.
+- This server was started by an SSH connection (sshd ran octomcp.cmd). It is not a background service and not the OctoMCP tray app.
+- The test machine can be restarted. OpenSSH Server and TightVNC run as Windows services that start automatically, so after a restart the machine accepts SSH connections and shows its screen with no one signed in. Nothing needs to launch at sign-in, and the desktop shell (Explorer or a kiosk shell) does not matter. There is no tray app, Run key or scheduled task to repair.
+- Your client normally connects through octomcp-connect, which reconnects on its own. While the machine restarts, tools fail with "The test machine isn't reachable"; wait about a minute and call them again. The session doesn't need restarting.
+- Don't start octomcp.cmd or the server yourself over SSH: that doesn't connect it to you. If tools keep failing for several minutes after the machine is back, the client was probably set up with plain ssh instead of octomcp-connect, and the user needs to reconnect the MCP server.
 - screenshot and the mouse and keyboard tools act on the physical console through the TightVNC service, so you see the real screen, including the sign-in screen and whatever shell is running. run_command runs in this SSH session, not on the desktop, so windows it opens do not appear on screen.`;
 
 const server = new McpServer(

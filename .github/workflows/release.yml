@@ -43,6 +43,13 @@ jobs:
           cargo test --release
           cargo build --release
 
+      - name: Build octomcp-connect
+        working-directory: connect
+        run: |
+          cargo build --release
+          New-Item -ItemType Directory -Force ../dist | Out-Null
+          Copy-Item target/release/octomcp-connect.exe ../dist/octomcp-connect-windows-x64.exe
+
       - name: Stage files
         run: |
           $stage = 'dist/OctoMCP'
@@ -109,7 +116,7 @@ jobs:
       - name: Checksums
         run: |
           $tag = '${{ inputs.tag || github.ref_name }}'
-          foreach ($name in "OctoMCP-$tag.zip", "OctoMCP-Setup-$tag.exe") {
+          foreach ($name in "OctoMCP-$tag.zip", "OctoMCP-Setup-$tag.exe", "octomcp-connect-windows-x64.exe") {
             $hash = (Get-FileHash "dist/$name" -Algorithm SHA256).Hash
             Set-Content -Path "dist/$name.sha256" -Value "$hash  $name" -NoNewline
           }
@@ -120,4 +127,31 @@ jobs:
         run: |
           $tag = '${{ inputs.tag || github.ref_name }}'
           gh release create $tag "dist/OctoMCP-Setup-$tag.exe" "dist/OctoMCP-Setup-$tag.exe.sha256" `
-            "dist/OctoMCP-$tag.zip" "dist/OctoMCP-$tag.zip.sha256" get.ps1 --title "OctoMCP $tag" --generate-notes
+            "dist/OctoMCP-$tag.zip" "dist/OctoMCP-$tag.zip.sha256" get.ps1 install-connect.ps1 `
+            dist/octomcp-connect-windows-x64.exe dist/octomcp-connect-windows-x64.exe.sha256 `
+            --title "OctoMCP $tag" --generate-notes
+
+  # octomcp-connect runs on the agent's computer, which may be a Mac or Linux.
+  connect-other-systems:
+    needs: release
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            asset: octomcp-connect-macos-arm64
+          - os: ubuntu-latest
+            asset: octomcp-connect-linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - name: Build and upload
+        working-directory: connect
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cargo build --release
+          cp target/release/octomcp-connect "${{ matrix.asset }}"
+          shasum -a 256 "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
+          gh release upload "${{ inputs.tag || github.ref_name }}" "${{ matrix.asset }}" "${{ matrix.asset }}.sha256"

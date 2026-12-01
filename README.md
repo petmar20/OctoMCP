@@ -8,15 +8,15 @@
 
 OctoMCP is an [MCP](https://modelcontextprotocol.io) server for testing software on a real Windows machine. The agent takes screenshots, clicks, types and presses key combinations, and can run commands. It was built for testing locked-down shells and kiosks, where the question is whether a user can get out.
 
-One installer sets up the test machine. The agent's machine needs nothing but `ssh`.
+One installer sets up the test machine. The agent's machine needs `ssh` and `octomcp-connect`, a small program that keeps the agent connected while the test machine restarts.
 
 ## How it works
 
 ```
 Agent machine (Claude Code, T3 Code, any MCP client)
-   MCP command:  ssh tester@testbox C:\OctoMCP\octomcp.cmd
+   MCP command:  octomcp-connect tester@testbox
         |
-        |  SSH, key login, port 22
+        |  SSH, key login, port 22 (reconnects after a restart)
         v
 Test machine
    OctoMCP server (started by the SSH session)
@@ -30,7 +30,15 @@ Test machine
 - OctoMCP has its own small VNC client. Over localhost it asks for uncompressed pixels, which is faster than decompressing, and it keeps a live copy of the screen, so a 1080p screenshot takes about a tenth of a second.
 - TightVNC runs as a service, so the agent sees the actual console, including the sign-in screen and anything your shell replacement draws.
 
-The server starts fresh for each SSH connection and exits when it ends. Because OpenSSH and TightVNC are Windows services that start automatically, the machine takes a new connection after a reboot with no one signed in, and nothing has to launch at logon. The app and its tray icon are only the local window for status, connection details and updates; the agent doesn't need them. The server also tells the agent all of this when it connects.
+### Restarting the test machine
+
+Testing a shell means restarting the test machine often, and the agent stays connected through it:
+
+- OpenSSH and TightVNC are Windows services that start automatically, so after a restart the machine takes SSH connections and shows its screen with no one signed in. Nothing has to start at sign-in, so it works with any shell.
+- The MCP client starts `octomcp-connect` once, and it stays running for the whole session. Each SSH connection starts a fresh OctoMCP server on the test machine. When a connection drops, `octomcp-connect` opens a new one on the next request.
+- While the machine is down, tool calls fail with "The test machine isn't reachable" instead of ending the session. The agent waits and tries again.
+
+The app and its tray icon are only the local window for status, connection details and updates. The agent doesn't need them. The server explains all this to the agent when it connects.
 
 ## Set up the test machine
 
@@ -70,16 +78,24 @@ To script the setup instead, run this in an administrator PowerShell:
 
 The OctoMCP app shows these with your details filled in, each with a Copy button.
 
-**1. Connect once by hand** to accept the test machine's host key:
+**1. Install `octomcp-connect`.** On Windows:
+
+```powershell
+irm https://github.com/petmar20/OctoMCP/releases/latest/download/install-connect.ps1 | iex
+```
+
+It goes in `%LOCALAPPDATA%\Programs\OctoMCP` and on your PATH. Restart your MCP client afterwards so it finds the program. On a Mac or Linux, download `octomcp-connect-macos-arm64` or `octomcp-connect-linux-x64` from [Releases](https://github.com/petmar20/OctoMCP/releases), make it executable and put it on your PATH as `octomcp-connect`.
+
+**2. Connect once by hand** to accept the test machine's host key:
 
 ```powershell
 ssh tester@testbox exit
 ```
 
-**2. Add the server.** For Claude Code:
+**3. Add the server.** For Claude Code:
 
 ```powershell
-claude mcp add octomcp -- ssh -T -o BatchMode=yes tester@testbox C:\OctoMCP\octomcp.cmd
+claude mcp add --scope user octomcp -- octomcp-connect tester@testbox
 ```
 
 For any other MCP client, use this stdio server entry:
@@ -88,14 +104,14 @@ For any other MCP client, use this stdio server entry:
 {
   "mcpServers": {
     "octomcp": {
-      "command": "ssh",
-      "args": ["-T", "-o", "BatchMode=yes", "tester@testbox", "C:\\OctoMCP\\octomcp.cmd"]
+      "command": "octomcp-connect",
+      "args": ["tester@testbox"]
     }
   }
 }
 ```
 
-ssh uses your default key. To use another, add `-i path\to\key` before `tester@testbox`.
+ssh uses your default key. To use another, add `-i path\to\key` before `tester@testbox`; other ssh options pass through the same way. If the test machine isn't installed in `C:\OctoMCP`, add `--launcher D:\path\octomcp.cmd`.
 
 ## Tools
 
@@ -188,7 +204,16 @@ cargo run -- --connection
 
 Set `OCTOMCP_ACTIVITY_LOG` to read a different activity log.
 
-Pushing a `v*` tag builds the release: the setup wizard and a zip with the server and its dependencies, Node.js, the app, and the signed TightVNC and OpenSSH installers.
+`octomcp-connect`, for the agent's computer:
+
+```powershell
+cd connect
+cargo build --release
+```
+
+Set `OCTOMCP_SSH` to use an ssh program that isn't on the PATH.
+
+Pushing a `v*` tag builds the release: the setup wizard, a zip with the server and its dependencies, Node.js, the app, and the signed TightVNC and OpenSSH installers, and `octomcp-connect` for Windows, macOS and Linux.
 
 ## License
 

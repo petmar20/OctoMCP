@@ -219,8 +219,10 @@ impl Window {
         ui.add_space(6.0);
 
         let commands = connection::commands(&self.agent_user, &self.hosts[self.host], &self.launcher);
-        self.command_row(ui, "first", "1. On the agent's computer, connect once to accept this computer's key:", &commands.first_connect);
-        self.command_row(ui, "claude", "2. Add OctoMCP to Claude Code:", &commands.claude_code);
+        ui.label("On the agent's computer:");
+        self.command_row(ui, "install", "1. Install octomcp-connect, which keeps the agent connected when this computer restarts:", commands.install);
+        self.command_row(ui, "first", "2. Connect once to accept this computer's key:", &commands.first_connect);
+        self.command_row(ui, "claude", "3. Add OctoMCP to Claude Code:", &commands.claude_code);
         self.command_row(ui, "json", "For other MCP clients, add this stdio server:", &commands.json);
     }
 

@@ -21,10 +21,13 @@ jobs:
       - name: App tests
         working-directory: app
         run: cargo test
+      - name: Build octomcp-connect
+        working-directory: connect
+        run: cargo build
       - name: Check PowerShell scripts parse
         shell: pwsh
         run: |
-          foreach ($file in 'install.ps1', 'update.ps1', 'uninstall.ps1', 'get.ps1', 'assets/make-icon.ps1') {
+          foreach ($file in 'install.ps1', 'update.ps1', 'uninstall.ps1', 'get.ps1', 'install-connect.ps1', 'assets/make-icon.ps1') {
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$null, [ref]$errors) | Out-Null
             if ($errors) { $errors | ForEach-Object { Write-Error "${file}: $_" }; exit 1 }
@@ -53,3 +56,6 @@ jobs:
       - name: App tests
         working-directory: app
         run: cargo test
+      - name: Build octomcp-connect
+        working-directory: connect
+        run: cargo build

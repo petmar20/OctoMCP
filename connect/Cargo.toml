@@ -1,0 +1,16 @@
+[package]
+name = "octomcp-connect"
+version = "0.0.0"
+edition = "2024"
+description = "Runs on the agent's computer and keeps the MCP connection to OctoMCP open across test machine restarts."
+license = "MIT"
+publish = false
+
+[dependencies]
+serde_json = "1.0.154"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
